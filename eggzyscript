@@ -85,10 +85,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.253-anti-afk",
+    BuildNote = "v1.7.254-discord-invite",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 253 },
+    Version = { Tweaks = 254 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -1555,6 +1555,77 @@ do
     end)
     print("[EggzyAntiAFK] armed")
 end
+
+-- ===================== DISCORD INVITE (first 3 runs) =====================
+-- On each of the first 3 runs on a machine (counted in EggzyHub_dc.txt) the hub asks the local Discord client to open the server invite.
+-- Runs started by the hub's own auto-reload (server hops, mentor/collector/spinner/rell resume) are not counted and do not invite.
+-- Opening is done through Discord's local RPC port (127.0.0.1:6463-6472): it reaches whatever Discord app/browser handler is running on the machine.
+-- If that fails, the link is copied to the clipboard and printed.
+Config.Discord = {
+    Code = "r6A3svnNry",
+    Link = "https://discord.gg/r6A3svnNry",
+    MaxInvites = 3,
+    CountFile = "EggzyHub_dc.txt",
+    Ports = { 6463, 6464, 6465, 6466, 6467, 6468, 6469, 6470, 6471, 6472 },
+}
+task.spawn(function()
+    local D = Config.Discord
+    local genv = {}
+    pcall(function() genv = getgenv() end)
+    local jobId = tostring(game.JobId)
+    if genv.EggzyPayloadJob == jobId or genv.EggzyCollectorJob == jobId or genv.EggzySpinPayloadJob == jobId
+        or genv.EggzyResume ~= nil or genv.EggzyCollectorResume ~= nil or genv.EggzyRellFarmResume ~= nil then
+        return
+    end
+    if not (isfile and readfile and writefile) then
+        print("[EggzyDiscord] executor has no file functions, cannot count runs: no invite")
+        return
+    end
+    local count = 0
+    if isfile(D.CountFile) then
+        local okR, txt = pcall(readfile, D.CountFile)
+        count = okR and tonumber(txt) or 0
+        if not count or count ~= count or count < 0 then count = 0 end
+    end
+    if count >= D.MaxInvites then return end
+    if not pcall(writefile, D.CountFile, tostring(count + 1)) then
+        print("[EggzyDiscord] could not save the run count: no invite")
+        return
+    end
+    print(string.format("[EggzyDiscord] invite %d of %d", count + 1, D.MaxInvites))
+
+    local opened = false
+    local req = request or http_request or (syn and syn.request) or (http and http.request)
+    if req then
+        local HttpService = game:GetService("HttpService")
+        for _, port in ipairs(D.Ports) do
+            local okB, body = pcall(function()
+                return HttpService:JSONEncode({
+                    cmd = "INVITE_BROWSER",
+                    args = { code = D.Code },
+                    nonce = HttpService:GenerateGUID(false),
+                })
+            end)
+            if not okB then break end
+            local okQ, res = pcall(req, {
+                Url = "http://127.0.0.1:" .. port .. "/rpc?v=1",
+                Method = "POST",
+                Headers = { ["Content-Type"] = "application/json", ["Origin"] = "https://discord.com" },
+                Body = body,
+            })
+            if okQ and type(res) == "table" and (res.StatusCode == 200 or res.Success == true) then
+                opened = true
+                print("[EggzyDiscord] invite request accepted on port " .. port)
+                break
+            end
+        end
+    end
+    if not opened then
+        local clip = setclipboard or toclipboard or (syn and syn.write_clipboard)
+        if clip then pcall(clip, D.Link) end
+        print("[EggzyDiscord] could not open the invite automatically; join here: " .. D.Link .. (clip and " (copied to clipboard)" or ""))
+    end
+end)
 
 -- ===================== PRECISE Q THROWER LOOP =====================
 task.spawn(function()
