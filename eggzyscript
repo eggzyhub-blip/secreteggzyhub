@@ -85,10 +85,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.255-discord-popup",
+    BuildNote = "v1.7.256-discord-skip-logs",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 255 },
+    Version = { Tweaks = 256 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -1573,8 +1573,14 @@ task.spawn(function()
     local genv = {}
     pcall(function() genv = getgenv() end)
     local jobId = tostring(game.JobId)
-    if genv.EggzyPayloadJob == jobId or genv.EggzyCollectorJob == jobId or genv.EggzySpinPayloadJob == jobId
-        or genv.EggzyResume ~= nil or genv.EggzyCollectorResume ~= nil or genv.EggzyRellFarmResume ~= nil then
+    -- Only flags that the reload payloads tie to this server's JobId (plus the Rell resume, which has no JobId flag) mark an auto-reload.
+    local reloadFlag
+    if genv.EggzyPayloadJob == jobId then reloadFlag = "EggzyPayloadJob"
+    elseif genv.EggzyCollectorJob == jobId then reloadFlag = "EggzyCollectorJob"
+    elseif genv.EggzySpinPayloadJob == jobId then reloadFlag = "EggzySpinPayloadJob"
+    elseif genv.EggzyRellFarmResume ~= nil then reloadFlag = "EggzyRellFarmResume" end
+    if reloadFlag then
+        print("[EggzyDiscord] skipped: auto-reload run (" .. reloadFlag .. " is set)")
         return
     end
     if not (isfile and readfile and writefile) then
@@ -1587,7 +1593,10 @@ task.spawn(function()
         count = okR and tonumber(txt) or 0
         if not count or count ~= count or count < 0 then count = 0 end
     end
-    if count >= D.MaxInvites then return end
+    if count >= D.MaxInvites then
+        print(string.format("[EggzyDiscord] skipped: %d of %d invites already used (set %s to 0 to test again)", count, D.MaxInvites, D.CountFile))
+        return
+    end
     if not pcall(writefile, D.CountFile, tostring(count + 1)) then
         print("[EggzyDiscord] could not save the run count: no invite")
         return
