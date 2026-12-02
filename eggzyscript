@@ -85,10 +85,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.254-discord-invite",
+    BuildNote = "v1.7.255-discord-popup",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 254 },
+    Version = { Tweaks = 255 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -1620,11 +1620,87 @@ task.spawn(function()
             end
         end
     end
-    if not opened then
-        local clip = setclipboard or toclipboard or (syn and syn.write_clipboard)
-        if clip then pcall(clip, D.Link) end
-        print("[EggzyDiscord] could not open the invite automatically; join here: " .. D.Link .. (clip and " (copied to clipboard)" or ""))
-    end
+    -- No executor call is known to launch a browser, and the RPC route needs the Discord app running, so the invite is also shown as an in-game popup
+    -- (selectable link + Copy button) and copied to the clipboard on every invite run, whether or not the RPC request was accepted.
+    local clip = setclipboard or toclipboard or (syn and syn.write_clipboard)
+    local copied = clip ~= nil and pcall(clip, D.Link)
+    print("[EggzyDiscord] " .. (opened and "RPC accepted" or "RPC not accepted") .. "; link: " .. D.Link .. (copied and " (copied to clipboard)" or ""))
+    local okUi, errUi = pcall(function()
+        local sg = Instance.new("ScreenGui")
+        sg.Name = "EggzyDiscordInvite"
+        sg.ResetOnSpawn = false
+        sg.DisplayOrder = 1000
+        sg.Parent = guiParent()
+
+        local frame = Instance.new("Frame")
+        frame.Size = UDim2.new(0, 340, 0, 150)
+        frame.AnchorPoint = Vector2.new(0.5, 0.5)
+        frame.Position = UDim2.new(0.5, 0, 0.5, 0)
+        frame.BackgroundColor3 = Theme.Card
+        frame.BorderSizePixel = 0
+        frame.Parent = sg
+        Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
+        local stroke = Instance.new("UIStroke", frame)
+        stroke.Color = Theme.Accent
+        stroke.Thickness = 1
+
+        local title = Instance.new("TextLabel")
+        title.Size = UDim2.new(1, -20, 0, 26)
+        title.Position = UDim2.new(0, 10, 0, 10)
+        title.BackgroundTransparency = 1
+        title.Font = Enum.Font.GothamBold
+        title.TextSize = 15
+        title.TextXAlignment = Enum.TextXAlignment.Left
+        title.TextColor3 = Theme.Accent
+        title.Text = "Join the Eggzy Hub Discord"
+        title.Parent = frame
+
+        local linkBox = Instance.new("TextBox")
+        linkBox.Size = UDim2.new(1, -20, 0, 30)
+        linkBox.Position = UDim2.new(0, 10, 0, 44)
+        linkBox.BackgroundColor3 = Theme.Surface
+        linkBox.BorderSizePixel = 0
+        linkBox.Font = Enum.Font.Gotham
+        linkBox.TextSize = 13
+        linkBox.TextColor3 = Theme.Text
+        linkBox.ClearTextOnFocus = false
+        linkBox.TextEditable = false
+        linkBox.Text = D.Link
+        linkBox.Parent = frame
+        Instance.new("UICorner", linkBox).CornerRadius = UDim.new(0, 6)
+
+        local function makeButton(text, x, w, color, textColor)
+            local b = Instance.new("TextButton")
+            b.Size = UDim2.new(0, w, 0, 32)
+            b.Position = UDim2.new(0, x, 0, 96)
+            b.BackgroundColor3 = color
+            b.BorderSizePixel = 0
+            b.AutoButtonColor = true
+            b.Font = Enum.Font.GothamBold
+            b.TextSize = 13
+            b.TextColor3 = textColor
+            b.Text = text
+            b.Parent = frame
+            Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+            return b
+        end
+        local copyBtn = makeButton("Copy link", 10, 200, Theme.Accent, Color3.fromRGB(20, 16, 0))
+        local closeBtn = makeButton("Close", 220, 110, Theme.Off, Theme.Text)
+
+        copyBtn.MouseButton1Click:Connect(function()
+            local c = setclipboard or toclipboard or (syn and syn.write_clipboard)
+            local okC = c ~= nil and pcall(c, D.Link)
+            copyBtn.Text = okC and "Copied!" or "Select the link and copy it"
+        end)
+        closeBtn.MouseButton1Click:Connect(function() sg:Destroy() end)
+
+        task.spawn(function()
+            local t0 = os.clock()
+            while Alive and sg.Parent and os.clock() - t0 < 90 do task.wait(0.5) end
+            pcall(function() sg:Destroy() end)
+        end)
+    end)
+    if not okUi then print("[EggzyDiscord] popup failed: " .. tostring(errUi)) end
 end)
 
 -- ===================== PRECISE Q THROWER LOOP =====================
