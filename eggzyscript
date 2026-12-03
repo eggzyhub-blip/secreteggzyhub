@@ -85,10 +85,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.258-mentor-quest-check",
+    BuildNote = "v1.7.259-key-remote",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 258 },
+    Version = { Tweaks = 259 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -682,7 +682,46 @@ local function virtualKeyFor(keyCode)
     if v == 32 or (v >= 48 and v <= 57) then return v end
     return nil
 end
+-- Letter keys (A-Z) go straight to the game's own key remote, Players.<you>.Character.combat.update, the same way you showed for V:
+--   key down -> update:FireServer("key", "v")        key up -> update:FireServer("key", "vend")
+-- The same pattern is assumed for every other letter (Q -> "q" / "qend"): only "v"/"vend" came from you, and "key","space" was seen in your TrainingWatch log. UNVERIFIED for Q.
+-- Space and the mouse are not sent this way (the client's own scripts do the tree jump work, the remote is only their message to the server).
+-- If the remote does not exist (no character yet, other game), the old keypress/VirtualInputManager path is used. Config.KeyRemote.Enabled = false turns this off.
+local KeyRemote = { Enabled = true, logged = {} }
+Config.KeyRemote = KeyRemote
+local remoteHeld = {}
+local function gameKeyRemote()
+    local char = LocalPlayer.Character
+    local combat = char and char:FindFirstChild("combat")
+    local update = combat and combat:FindFirstChild("update")
+    if update and update:IsA("RemoteEvent") then return update end
+    return nil
+end
+local function gameKeyName(keyCode)
+    local v = keyCode.Value
+    if v >= 97 and v <= 122 then return string.char(v) end
+    return nil
+end
 local function sendKey(down, keyCode, real)
+    local gameName = KeyRemote.Enabled and gameKeyName(keyCode) or nil
+    if gameName then
+        if down then
+            local update = gameKeyRemote()
+            if update and pcall(update.FireServer, update, "key", gameName) then
+                remoteHeld[keyCode] = true
+                if not KeyRemote.logged[gameName] then
+                    KeyRemote.logged[gameName] = true
+                    print(string.format("[EggzyKey] %s goes through combat.update (\"key\", \"%s\") / (\"key\", \"%send\")", gameName:upper(), gameName, gameName))
+                end
+                return
+            end
+        elseif remoteHeld[keyCode] then
+            remoteHeld[keyCode] = nil
+            local update = gameKeyRemote()
+            if update then pcall(update.FireServer, update, "key", gameName .. "end") end
+            return
+        end
+    end
     if type(keypress) == "function" and type(keyrelease) == "function" then
         local vk = virtualKeyFor(keyCode)
         if vk and down and real then
