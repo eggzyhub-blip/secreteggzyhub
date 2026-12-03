@@ -85,10 +85,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.256-discord-skip-logs",
+    BuildNote = "v1.7.257-mentor-quest-end",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 256 },
+    Version = { Tweaks = 257 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -194,9 +194,22 @@ local Config = {
             MoveThreshold = 3,          -- studs the target may move/respawn before it counts as hit (uncalibrated)
             RoundGap      = 0.3,
             MaxFails      = 3,          -- consecutive failed rounds before talking to the mentor again
+            CompleteSlack = 2,          -- if no target shows up for FindTimeout seconds after at least Repeats minus this many hits, the quest counts as finished (the hub's count can fall 1-2 behind the game's)
             Poll          = 0.1,
         },
         QuestSnapshotFile = "EggzyQuestSnapshot.txt", -- written after every talk and in the fight server; shows what the game exposes about the current quest
+        -- Quest check: the game's own training label, seen in your snapshot file 2 s after each talk ("Training 1/5" ... "Training 4/5", objective text "[Objective: Push-Up Training]" ...).
+        -- Read from your snapshots: counter label Players.<you>.PlayerGui.notifui.keymove.Tex, objective label ...PlayerGui.Main.ingame.Missionstory.title.
+        -- The objective name of training 5 was never captured, so only the counter label can say "5".
+        -- UNVERIFIED: that the labels stay readable later than 2 s after a talk, and that they do not advance before the talk.
+        QuestCheckWait = 2,       -- seconds after talking before the label is read (the snapshot used 2 s)
+        MaxRedo        = 3,       -- redos of the same training in a row (label still on it) before the hub pauses
+        RedoPause      = 120,     -- seconds to wait after that before trying again
+        QuestGui = {
+            CounterPath   = { "notifui", "keymove", "Tex" },
+            ObjectivePath = { "Main", "ingame", "Missionstory", "title" },
+            Objectives    = { { "push", 1 }, { "tree", 2 }, { "accuracy", 3 }, { "deflect", 4 } }, -- lower-case text found in the objective -> training number
+        },
         Training5 = {                    -- quest 5: mentor fight in the other server
             QPeriod      = 5,           -- from you: press Q every 5 seconds while the boss is alive
             Offset       = 30,          -- from you: 30 studs ABOVE the boss (positive = above, negative = under; it was 90 then 60 under)
@@ -213,6 +226,7 @@ local Config = {
             LookTimeout = 15,           -- seconds to keep looking before a target counts as failed (uncalibrated)
             RoundGap    = 0.3,
             MaxFails    = 3,
+            CompleteSlack = 2,          -- same rule as Training3.CompleteSlack
         },
         Training2 = {
             -- Measured from your manual tree jump (TrainingWatch log): pos 19066.7109, 929.7803, -12211.6123, heading 90.8,
@@ -3029,6 +3043,12 @@ task.spawn(function()
                     end
                     if hit then
                         presses += 1
+                        t2Fails = 0
+                    elseif why == "no target found" and presses >= t.Repeats - t.CompleteSlack then
+                        -- the game finished the quest while the hub's count was still 1-2 short: no new target for FindTimeout seconds this late means it is done.
+                        -- Without this the hub stayed on training 3 and kept throwing M1 at the next quest's targets.
+                        print(string.format("[EggzyMentor] %s: no target after %d/%d, treating the quest as finished", lookOnly and "t4" or "t3", presses, t.Repeats))
+                        presses = t.Repeats
                         t2Fails = 0
                     else
                         t2Fails += 1
