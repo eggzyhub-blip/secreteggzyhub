@@ -85,10 +85,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.257-mentor-quest-end",
+    BuildNote = "v1.7.258-mentor-quest-check",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 257 },
+    Version = { Tweaks = 258 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -2922,6 +2922,82 @@ do
     end
 end
 
+-- ===================== QUEST CHECK =====================
+-- Returns the training number the game says you are on (1-5) and where it was read, or nil and the reason.
+T3.redos = {}
+
+function T3.readQuest()
+    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    if not pg then return nil, "no PlayerGui" end
+    local q = Config.Mentor.QuestGui
+    local function labelText(path)
+        local cur = pg
+        for _, name in ipairs(path) do
+            cur = cur and cur:FindFirstChild(name)
+            if not cur then return nil end
+        end
+        if (cur:IsA("TextLabel") or cur:IsA("TextButton")) and cur.Visible and cur.Text ~= "" then return cur.Text end
+        return nil
+    end
+    local count = labelText(q.CounterPath)
+    local nCount = count and tonumber(count:match("[Tt]raining%s*(%d+)%s*/%s*%d+")) or nil
+    local obj = labelText(q.ObjectivePath)
+    local nObj
+    if obj then
+        local low = obj:lower()
+        for _, e in ipairs(q.Objectives) do
+            if low:find(e[1], 1, true) then nObj = e[2] break end
+        end
+    end
+    if nCount and nObj and nCount ~= nObj then
+        return nil, string.format("'%s' and '%s' disagree", count, obj)
+    end
+    local n = nCount or nObj
+    if not n then return nil, "label not visible or not recognised" end
+    if n < 1 or n > 5 then return nil, "training number out of range: " .. tostring(n) end
+    return n, nCount and ("'" .. count .. "'") or ("'" .. obj .. "'")
+end
+
+-- Called right after talking to the mentor. The game's label is the authority: the hub follows it.
+--   game ahead of the hub  -> hub jumps to the game's training
+--   game behind the hub    -> the training the hub thought it finished was not counted: do the game's training again (up to MaxRedo in a row, then pause)
+-- Returns "retalk" (game is on 5 but the fight call was not made yet), "pause", or nil. Can change m.Mission.
+function T3.syncMission(m)
+    local n, src = T3.readQuest()
+    if not n then
+        print("[EggzyMentor] quest check: can't read the game's training label (" .. tostring(src) .. "), going on with hub training " .. m.Mission)
+        return nil
+    end
+    if n == m.Mission then
+        T3.redos = {}
+        print(string.format("[EggzyMentor] quest check: game and hub agree on training %d (%s)", n, src))
+        return nil
+    end
+    if m.Mission == 5 then
+        -- the fight reload was already queued before the talk and cannot be undone, so the hub does not move off 5 here
+        print(string.format("[EggzyMentor] quest check: game says training %d (%s) but the hub already made the fight call, leaving it on 5", n, src))
+        return nil
+    end
+    if n > m.Mission then
+        print(string.format("[EggzyMentor] quest check: game is on training %d (%s), the hub was on %d: following the game", n, src, m.Mission))
+        m.Mission = n
+        T3.redos = {}
+        if n == 5 then return "retalk" end
+        return nil
+    end
+    local count = (T3.redos[n] or 0) + 1
+    T3.redos[n] = count
+    m.Mission = n
+    if count > m.MaxRedo then
+        T3.redos[n] = 0
+        print(string.format("[EggzyMentor] quest check: the game is still on training %d (%s) after %d redos, pausing %d s", n, src, m.MaxRedo, m.RedoPause))
+        MentorInfo.phase = string.format("training %d not counted after %d redos, waiting", n, m.MaxRedo)
+        return "pause"
+    end
+    print(string.format("[EggzyMentor] quest check: the game is still on training %d (%s), the hub thought it was done: doing it again (redo %d of %d)", n, src, count, m.MaxRedo))
+    return nil
+end
+
 task.spawn(function()
     local phase, presses, nextAt = T3.resume and "t5" or "talk", 0, 0
     local t2Fails = 0
@@ -2987,7 +3063,17 @@ task.spawn(function()
                         if ok then
                             local tagMission = m.Mission
                             task.delay(2, function() pcall(T3.questSnapshot, "2 s after talking, hub training " .. tagMission) end)
-                            phase, presses = (m.Mission == 2 and "t2") or ((m.Mission == 3 or m.Mission == 4) and "t3") or (m.Mission == 5 and "t5wait") or "m1", 0
+                            task.wait(m.QuestCheckWait)
+                            local verdict = T3.syncMission(m)
+                            if verdict == "retalk" then
+                                phase, presses, nextAt = "talk", 0, os.clock() + 1
+                                MentorInfo.phase = "game is on training 5, talking again to start the fight"
+                                return
+                            elseif verdict == "pause" then
+                                phase, presses, nextAt = "talk", 0, os.clock() + m.RedoPause
+                                return
+                            end
+                            phase, presses =(m.Mission == 2 and "t2") or ((m.Mission == 3 or m.Mission == 4) and "t3") or (m.Mission == 5 and "t5wait") or "m1", 0
                             nextAt = os.clock() + ((m.Mission == 5) and m.Training5.TeleportWait or m.StartDelay)
                             MentorInfo.phase = (m.Mission == 5) and ("t5 waiting for server teleport" .. (reloadNote and (" (NO RELOAD: " .. reloadNote .. ")") or "")) or string.format("starting in ~%ds", m.StartDelay)
                             return
