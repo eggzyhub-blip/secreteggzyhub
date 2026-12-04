@@ -13,6 +13,15 @@ local VirtualUser = game:GetService("VirtualUser")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local okVim, VIM = pcall(game.GetService, game, "VirtualInputManager")
 
+-- A second run used to leave the first copy alive next to the new one (two sets of loops, and the old copy's X-Ray kept applying). Unload the old copy first.
+do
+    local okOld, oldUnload = pcall(function() return getgenv().EggzyHubUnload end)
+    if okOld and type(oldUnload) == "function" then
+        pcall(oldUnload)
+        task.wait(0.3)
+    end
+end
+
 -- Everything the hub prints is also kept in EggzyHub_log.txt (last 400 lines, survives server teleports),
 -- so one file shows what happened before and after a teleport.
 local rawPrint = print
@@ -85,10 +94,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.259-key-remote",
+    BuildNote = "v1.7.288-tool-decides-role",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 259 },
+    Version = { Tweaks = 288 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -98,7 +107,8 @@ local Config = {
     ESPSettings = {
         MaxDistance  = 1500,
         ScanInterval = 0.5,
-        MaxHighlights = 10,
+        MaxHighlights = 30, -- Roblox draws at most 31 Highlights at once; the nearest ones get one
+        PlayerFill    = 0.55, -- Highlight fill transparency for players (0 solid, 1 outline only)
     },
     BossScan = {
         ScanInterval  = 0.5,
@@ -1307,6 +1317,50 @@ local function bossDisplayName(model)
     return model.Name
 end
 
+-- ===================== MM2 ROLES =====================
+-- Source: your WrenchRoleWatch.txt log (MM2, Classic map). At round start the server fires ReplicatedStorage.Remotes.Gameplay.PlayerDataChanged (and Fade)
+-- to your client with one table keyed by Player.Name, e.g. liam13yearsandup = { Role = "Sheriff", Dead = false, Killed = false, UserId = ..., Knife = ..., Gun = ... }.
+-- Roles seen: "Murderer", "Sheriff", "Innocent". Any other Role string is shown in OtherColor and printed once.
+-- LoadingMap fired right before that data in the log, so it is used as the "new round, forget the old roles" signal (seen for one round only).
+Config.MM2 = {
+    RolesRemote = { "Remotes", "Gameplay", "PlayerDataChanged" },
+    ResetRemote = { "Remotes", "Gameplay", "LoadingMap" },
+    RoleColors  = {
+        Murderer = Color3.fromRGB(255, 60, 60),
+        Sheriff  = Color3.fromRGB(70, 140, 255),
+        Innocent = Color3.fromRGB(100, 255, 120),
+    },
+    OtherColor = Color3.fromRGB(255, 196, 0),
+    HideDead   = false, -- true = no ESP on players whose role data says Dead = true; false = every player stays, dead ones are tagged
+}
+local MM2Roles = { byName = {}, unknownSeen = {}, announced = false }
+
+function MM2Roles.apply(tbl)
+    if type(tbl) ~= "table" then return end
+    local n = 0
+    for name, info in pairs(tbl) do
+        if type(name) == "string" and type(info) == "table" and type(info.Role) == "string" then
+            -- "Hero" appeared in your log (17:46:20) and is not in the three roles I was given. ASSUMPTION: it is the player who picked up the dropped gun, so it is treated as Sheriff.
+            local role = info.Role == "Hero" and "Sheriff" or info.Role
+            MM2Roles.byName[name] = { Role = role, Raw = info.Role, Dead = info.Dead == true }
+            n = n + 1
+            if not Config.MM2.RoleColors[role] and not MM2Roles.unknownSeen[role] then
+                MM2Roles.unknownSeen[role] = true
+                print("[EggzyMM2] role string without a color: " .. role)
+            end
+        end
+    end
+    if n > 0 and not MM2Roles.announced then
+        MM2Roles.announced = true
+        print("[EggzyMM2] roles received for " .. n .. " players")
+    end
+end
+
+function MM2Roles.infoFor(model)
+    local plr = Players:GetPlayerFromCharacter(model)
+    return plr and MM2Roles.byName[plr.Name] or nil
+end
+
 local function createEsp(kind, model, part)
     local color = Config.ESP[kind].Color
     local labelPart = model:FindFirstChild("Head") or part
@@ -1348,12 +1402,21 @@ local function setHighlight(entry, model, kind, on)
             local hl = Instance.new("Highlight")
             hl.Name = "EggzyESPHighlight"
             hl.Adornee = model
-            hl.FillTransparency = 1
-            hl.OutlineColor = Config.ESP[kind].Color
+            local lineColor = entry.color or Config.ESP[kind].Color
+            if kind == "Players" then
+                hl.FillColor = lineColor
+                hl.FillTransparency = Config.ESPSettings.PlayerFill
+            else
+                hl.FillTransparency = 1
+            end
+            hl.OutlineColor = lineColor
             hl.OutlineTransparency = 0
             hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
             hl.Parent = ESP_Folder
             entry.highlight = hl
+        elseif entry.color then
+            entry.highlight.OutlineColor = entry.color
+            if kind == "Players" then entry.highlight.FillColor = entry.color end
         end
     elseif entry.highlight then
         pcall(function() entry.highlight:Destroy() end)
@@ -1397,7 +1460,13 @@ local function scanEsp(kind)
         if model:IsA("Model") and model ~= LocalPlayer.Character and espMatches(kind, model) then
             local hum = model:FindFirstChildOfClass("Humanoid")
             local part = espAdornee(kind, model)
-            if part and (not hum or isLiving(hum)) then
+            local deadInRound = false
+            if kind == "Players" and Config.Game == "mm2" and Config.MM2.HideDead then
+                local info = MM2Roles.infoFor(model)
+                deadInRound = info ~= nil and info.Dead
+            end
+            local keepAnyway = kind == "Players" and Config.Game == "mm2" -- MM2: every other player gets ESP, health 0 included
+            if part and (keepAnyway or not hum or isLiving(hum)) and not deadInRound then
                 seen[model] = true
                 local entry = objects[model]
                 if entry and entry.part ~= part then
@@ -1419,6 +1488,16 @@ local function scanEsp(kind)
                     entry.name = entry.name or model.Name
                 end
                 entry.nameLabel.Text = entry.name
+                if kind == "Players" and Config.Game == "mm2" then
+                    local info = MM2Roles.infoFor(model)
+                    local roleColor = Config.ESP.Players.Color
+                    if info then
+                        roleColor = Config.MM2.RoleColors[info.Role] or Config.MM2.OtherColor
+                        entry.nameLabel.Text = entry.name .. " [" .. info.Role .. "]" .. (info.Dead and " (dead)" or "")
+                    end
+                    entry.color = roleColor
+                    entry.nameLabel.TextColor3 = roleColor
+                end
 
                 local infoText = ""
                 if hum then
@@ -2149,45 +2228,62 @@ end
 
 -- ===================== INSTANT KILL =====================
 task.spawn(function()
+    local lastReport = 0
+    local restoredCount = 0
+    local zeroedAt = setmetatable({}, { __mode = "k" })
     while Alive and task.wait(Config.Kill.Interval) do
         if State.Kill then
             local root, _ = getRoot()
-            if root then
-                local npcFolder = Workspace:FindFirstChild("npc")
-                if npcFolder then
-                    local near = {}
-                    for _, model in ipairs(npcFolder:GetChildren()) do
-                        if model:IsA("Model") and model ~= LocalPlayer.Character then
-                            local h = model:FindFirstChildOfClass("Humanoid")
-                            if h and h.Health > 0 then
+            local npcFolder = Workspace:FindFirstChild("npc")
+            local near, total = {}, 0
+            if root and npcFolder then
+                for _, model in ipairs(npcFolder:GetChildren()) do
+                    if model:IsA("Model") and model ~= LocalPlayer.Character then
+                        local h = model:FindFirstChildOfClass("Humanoid")
+                        if h then
+                            total += 1
+                            if h.Health > 0 then
                                 local part = model:FindFirstChild("HumanoidRootPart") or model:FindFirstChild("Head")
                                 if part then
                                     local d = (part.Position - root.Position).Magnitude
-                                    if d <= Config.Kill.Range then 
-                                        table.insert(near, { h = h, part = part, d = d }) 
+                                    if d <= Config.Kill.Range then
+                                        table.insert(near, { h = h, part = part, d = d })
                                     end
                                 end
                             end
                         end
                     end
-                    table.sort(near, function(a, b) return a.d < b.d end)
-                    local r = Config.Kill.UseHitRemote and LocalPlayer:FindFirstChild(Config.Kill.RemoteName)
-                    for i, t in ipairs(near) do
-                        if r and r:IsA("BaseRemoteEvent") and i <= Config.Kill.MaxHits then
-                            pcall(r.FireServer, r, "target", t.part)
-                        end
-                        if t.h.Health > 0 then
-                            scriptZeroed[t.h] = true
-                            pcall(function() 
-                                t.h.Health = 0 
-                                local maxHp = tonumber(t.h.MaxHealth)
-                                if maxHp then
-                                    t.h:TakeDamage(maxHp)
-                                end
-                            end)
-                        end
-                    end
                 end
+                table.sort(near, function(a, b) return a.d < b.d end)
+            end
+            local r = Config.Kill.UseHitRemote and LocalPlayer:FindFirstChild(Config.Kill.RemoteName)
+            local remoteOk = r ~= nil and r:IsA("BaseRemoteEvent")
+            for i, t in ipairs(near) do
+                -- a target we already zeroed less than 5 s ago that is alive again: the server put its health back
+                if zeroedAt[t.h] and os.clock() - zeroedAt[t.h] < 5 then restoredCount += 1 end
+                if remoteOk and i <= Config.Kill.MaxHits then
+                    pcall(r.FireServer, r, "target", t.part)
+                end
+                if t.h.Health > 0 then
+                    scriptZeroed[t.h] = true
+                    zeroedAt[t.h] = os.clock()
+                    pcall(function()
+                        t.h.Health = 0
+                        local maxHp = tonumber(t.h.MaxHealth)
+                        if maxHp then
+                            t.h:TakeDamage(maxHp)
+                        end
+                    end)
+                end
+            end
+            -- status line every 3 s while the toggle is on: shows which step is failing
+            if os.clock() - lastReport >= 3 then
+                lastReport = os.clock()
+                local n = near[1]
+                print(string.format("[EggzyKill] root=%s | Workspace.npc=%s (%d humanoid models) | in range %d (range %d) | hit remote %s | nearest %s%s | restored after zeroing: %d",
+                    tostring(root ~= nil), npcFolder and "found" or "MISSING", total, #near, Config.Kill.Range,
+                    remoteOk and "ok" or "MISSING", n and n.h.Parent.Name or "none",
+                    n and string.format(" dist %.0f hp %.0f/%.0f", n.d, n.h.Health, n.h.MaxHealth) or "", restoredCount))
             end
         end
     end
@@ -3683,6 +3779,1331 @@ local currentPage = nil
 local navButtons = {}
 local refreshBossList = function() end
 
+-- ===================== GAME DETECTION =====================
+-- The hub finds out which game it was executed in: by GameId (universe id), then PlaceId, then the place's name as a fallback.
+-- To add a game: add an entry to Config.Games. Run print(game.PlaceId, game.GameId) in that game to get its ids.
+-- Config.Game ends up as the matched key ("shindo", "mm2"), or "unknown" when nothing matches. getgenv().EggzyGame = "<key>" forces a game.
+-- Shindo Life and MM2 are the only games with page rules: in MM2 the Shindo-only pages (Auto: mentor/grind/rank up, Scrolls, Spinner, Misc: Rell farm etc.)
+-- are hidden from the sidebar (still built, only their buttons are hidden). Home, Player and ESP stay. In an unknown game nothing is hidden.
+Config.Games = {
+    {
+        key = "shindo", name = "Shindo Life",
+        placeIds = { 5664805984, 4616652839, 5431071837, 4601350214 }, -- PlaceIds seen in EggzyHub_log.txt while the hub ran in Shindo Life
+        gameIds = {},  -- UNSET: not captured yet
+        names = {},
+        -- Fallback for Shindo places not listed above (maps other than the menu): LocalPlayer holds the remotes/folders seen in your captures (startevent in WrenchSpy, statz in the training logs).
+        playerChildren = { "startevent", "statz" },
+    },
+    {
+        key = "mm2", name = "Murder Mystery 2",
+        placeIds = {}, -- UNSET: run print(game.PlaceId, game.GameId) in MM2 and paste the numbers here; matched by place name until then
+        gameIds = {},  -- UNSET
+        names = { "murder mystery 2" }, -- lower-case place name, matched exactly; the hub prints the name it saw, adjust if MM2 shows another title
+    },
+}
+
+local function listHas(list, value)
+    if type(list) ~= "table" then return false end
+    for _, v in ipairs(list) do
+        if v == value then return true end
+    end
+    return false
+end
+
+-- pure: returns the entry and how it matched ("GameId", "PlaceId" or "name"), or nil
+local function findGameEntry(games, placeId, gameId, placeName)
+    for _, g in ipairs(games) do
+        if listHas(g.gameIds, gameId) then return g, "GameId" end
+    end
+    for _, g in ipairs(games) do
+        if listHas(g.placeIds, placeId) then return g, "PlaceId" end
+    end
+    if type(placeName) == "string" then
+        local lname = placeName:lower():match("^%s*(.-)%s*$")
+        for _, g in ipairs(games) do
+            if listHas(g.names, lname) then return g, "name" end
+        end
+    end
+    return nil
+end
+
+Config.Game = "unknown"
+do
+    -- pure: true when parent has every named child (false for an empty or missing list)
+    local function hasAllChildren(parent, names)
+        if not parent or type(names) ~= "table" or #names == 0 then return false end
+        for _, n in ipairs(names) do
+            if not parent:FindFirstChild(n) then return false end
+        end
+        return true
+    end
+    local override
+    pcall(function() override = getgenv().EggzyGame end)
+    local placeId, gameId = game.PlaceId, game.GameId
+    if type(override) == "string" and override ~= "" then
+        Config.Game = override:lower()
+        print(string.format("[EggzyHub] game: %s (forced by getgenv().EggzyGame), PlaceId %s, GameId %s", Config.Game, tostring(placeId), tostring(gameId)))
+    else
+        local g, how = findGameEntry(Config.Games, placeId, gameId, nil)
+        local placeName
+        if not g then
+            -- not matched by id: ask Roblox for the place's name, give it 4 s at most
+            local done = false
+            task.spawn(function()
+                local okN, info = pcall(function() return game:GetService("MarketplaceService"):GetProductInfo(placeId) end)
+                if okN and type(info) == "table" then placeName = info.Name end
+                done = true
+            end)
+            local t0 = os.clock()
+            while not done and os.clock() - t0 < 4 do task.wait(0.05) end
+            g, how = findGameEntry(Config.Games, placeId, gameId, placeName)
+        end
+        if not g then
+            -- not matched by id or name: look at what the local player holds, up to 3 s for it to load
+            local t1 = os.clock()
+            repeat
+                for _, entry in ipairs(Config.Games) do
+                    if hasAllChildren(LocalPlayer, entry.playerChildren) then
+                        g, how = entry, "player fingerprint"
+                        break
+                    end
+                end
+                if not g then task.wait(0.1) end
+            until g or os.clock() - t1 > 3
+        end
+        if g then
+            Config.Game = g.key
+            print(string.format("[EggzyHub] game: %s, matched by %s (PlaceId %s, GameId %s)", g.name, how, tostring(placeId), tostring(gameId)))
+            if how == "player fingerprint" then
+                print(string.format("[EggzyHub] this place is not in Config.Games[%s].placeIds, add PlaceId %s to skip the fingerprint wait", g.key, tostring(placeId)))
+            end
+        else
+            print(string.format("[EggzyHub] game: unknown (PlaceId %s, GameId %s, place name %s): no entry in Config.Games, every page is shown", tostring(placeId), tostring(gameId), tostring(placeName)))
+        end
+    end
+end
+local ShindoOnlyPages = { Auto = true, Scrolls = true, Spinner = true, Misc = true }
+local hideShindoPages = (Config.Game ~= "shindo" and Config.Game ~= "unknown")
+if hideShindoPages then print("[EggzyHub] Shindo-only pages hidden") end
+
+-- MM2: listen for the role data (see MM2 ROLES above). Only runs in MM2.
+if Config.Game == "mm2" then
+    task.spawn(function()
+        local function waitPath(path)
+            local node = ReplicatedStorage
+            for _, name in ipairs(path) do
+                node = node and node:WaitForChild(name, 10)
+            end
+            return node
+        end
+        local dataRemote = waitPath(Config.MM2.RolesRemote)
+        if dataRemote and dataRemote:IsA("RemoteEvent") then
+            track(dataRemote.OnClientEvent:Connect(function(tbl) pcall(MM2Roles.apply, tbl) end))
+            print("[EggzyMM2] listening for roles on " .. dataRemote:GetFullName())
+        else
+            print("[EggzyMM2] role remote not found: ReplicatedStorage." .. table.concat(Config.MM2.RolesRemote, "."))
+        end
+        local resetRemote = waitPath(Config.MM2.ResetRemote)
+        if resetRemote and resetRemote:IsA("RemoteEvent") then
+            track(resetRemote.OnClientEvent:Connect(function()
+                MM2Roles.byName = {}
+                MM2Roles.announced = false
+            end))
+        end
+    end)
+end
+
+-- ===================== MM2 ACTION BAR + DROPPED GUN / TRAP ESP =====================
+-- Built from what is known: the role table (MM2Roles, from your WrenchRoleWatch log) and generic client-side movement/camera code.
+-- NOT known (no capture yet), so these are config slots, not guesses:
+--   * the remotes behind Shoot Murderer / Throw Knife / Kill Sheriff / Kill All -> Config.MM2.Actions (filled from your 2026-12-04 spy capture, see below; a nil Remote or Fire shows UNSET)
+--   * the Workspace names of the dropped gun and of traps -> Config.MM2.Match below is an ASSUMPTION (name contains "gundrop" / "trap"), unverified.
+-- Every number in Aim is uncalibrated.
+Config.MM2.Aim      = { FovDeg = 60, Smoothing = 0.35, Part = "Head" } -- FovDeg: cone around the camera look vector; Smoothing: 0..1 lerp per frame
+Config.MM2.XRay     = { Transparency = 0.7, MinSize = 6 } -- only parts with a side >= MinSize studs (walls, floors); LocalTransparencyModifier, so it is client-only
+Config.MM2.Grab     = { ReturnBack = true, Wait = 0.4, Teleport = false } -- Teleport = false: the Grab Gun tile only touches the gun from where you stand
+-- Added with the MM2 feature batch (2026-12-04). UNCALIBRATED = a number nobody measured, adjust it in game.
+Config.MM2.GrabGun  = { Fire = nil, Blink = false, Interval = 2.0, Cooldown = 4 } -- Fire = function(inst, part) if a call is ever captured (your other script uses no remote, so none is expected); Blink = if a touch from here gives no gun, go to it and come back at once (M.grabGun)
+Config.MM2.Trigger  = { Cooldown = 1.0, MaxDist = 400 }            -- UNCALIBRATED: the gun's real reload time is not known
+Config.MM2.Throw    = { Cooldown = 0.6 }                           -- UNCALIBRATED
+Config.MM2.Fling    = { Seconds = 5.0, Spin = 1e5 }                -- Seconds = how long one fling lasts (5 s, as asked). Spin is UNCALIBRATED and untested: spin of your root part while it sits inside the target
+Config.MM2.AntiFling = { MaxSpin = 60, MaxSpeed = 300 }            -- UNCALIBRATED: a spin or speed above this on your root part is cancelled
+Config.MM2.TeleportBehind = 3                                      -- studs behind the target
+Config.MM2.Coins    = { Match = nil, Speed = 25, EmptySeconds = 3 } -- Match = function(inst) -> true for a collectable part: UNSET (no capture). Speed 25 is the value on your screenshot
+Config.MM2.Bag      = { IsFull = nil }                             -- IsFull = function() -> boolean: UNSET (no capture)
+Config.MM2.ObjEsp   = { MaxLabels = 25, MaxHighlights = 6 }
+Config.MM2.Match = {
+    Gun  = function(inst)
+        local n = inst.Name:lower()
+        return n == "gundrop" or (n:find("gun", 1, true) ~= nil and n:find("drop", 1, true) ~= nil)
+    end,
+    Trap = function(inst) return inst.Name:lower():find("trap", 1, true) ~= nil end,
+}
+-- Needs = the role you must have, Pick = who it targets ("Murderer", "Sheriff", "Nearest", "All").
+-- Remote (function returning the RemoteEvent/RemoteFunction) and Fire (function(remote, t)), filled from your WrenchMM2ActionSpy.lua capture (MM2, 2026-12-04).
+-- t = { player, char, hum, root, head, role, dist }.
+-- CAPTURED (caller=game, by hand):
+--   Workspace.<you>.Gun.Shoot (RemoteEvent)                      FireServer(CFrame, CFrame)
+--   Workspace.<you>.Knife.Events.KnifeThrown (RemoteEvent)       FireServer(CFrame, CFrame)
+--   Workspace.<you>.Knife.Events.KnifeStabbed (RemoteEvent)      FireServer()            once per swing
+--   Workspace.<you>.Knife.Events.HandleTouched (RemoteEvent)     FireServer(<part touched by the knife>)   right after KnifeStabbed, one call per touched part
+-- NOT proven by the capture (the log has the calls, not their results):
+--   * what the first CFrame is. Inferred: the weapon's Handle CFrame (the knife's first CFrame has an up vector of about (-0.27, -0.21, -0.94), nowhere near world-up, so it is not your upright root part's). Falls back to your root CFrame if there is no Handle.
+--   * the second CFrame is a position-only CFrame (identity rotation in both captures); used here as the target's HumanoidRootPart position.
+--   * whether the server checks the distance for a stab, so Kill Sheriff / Kill All may need you next to the target.
+do
+local function mm2Tool(name)
+    local c = LocalPlayer.Character
+    local tool = c and c:FindFirstChild(name)
+    if tool then return tool end
+    local bp = LocalPlayer:FindFirstChildOfClass("Backpack")
+    local hum = c and c:FindFirstChildOfClass("Humanoid")
+    local inBag = bp and bp:FindFirstChild(name)
+    if inBag and hum then
+        pcall(function() hum:EquipTool(inBag) end) -- equip from the backpack when it is not held (equip itself untested)
+        return c:WaitForChild(name, 1)
+    end
+    return nil
+end
+local function mm2Remote(toolName, ...)
+    local node = mm2Tool(toolName)
+    for _, n in ipairs({ ... }) do
+        node = node and node:WaitForChild(n, 1)
+    end
+    return node
+end
+local function mm2WeaponCFrame(tool)
+    local handle = tool and tool:FindFirstChild("Handle")
+    if handle and handle:IsA("BasePart") then return handle.CFrame end
+    local c = LocalPlayer.Character
+    local root = c and c:FindFirstChild("HumanoidRootPart")
+    return root and root.CFrame or CFrame.new()
+end
+local function mm2AimedFire(remote, t, toolName)
+    local tool = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild(toolName)
+    remote:FireServer(mm2WeaponCFrame(tool), CFrame.new(t.root.Position))
+end
+-- Config.MM2.Stab.Blink = true: go next to the target for the stab and straight back. Off by default: whether the server checks stab distance was never captured.
+Config.MM2.Stab = { Blink = false, Behind = 2 }
+local function mm2StabFire(remote, t)
+    local stab = remote.Parent and remote.Parent:FindFirstChild("KnifeStabbed")
+    local c = LocalPlayer.Character
+    local myRoot = c and c:FindFirstChild("HumanoidRootPart")
+    local back = nil
+    if Config.MM2.Stab.Blink and myRoot and t.root then
+        back = myRoot.CFrame
+        myRoot.CFrame = t.root.CFrame * CFrame.new(0, 0, Config.MM2.Stab.Behind)
+        RunService.Heartbeat:Wait()
+    end
+    if stab then stab:FireServer() end
+    remote:FireServer(t.root)
+    if back then
+        RunService.Heartbeat:Wait()
+        myRoot.CFrame = back
+    end
+end
+Config.MM2.Actions = {
+    KillSheriff   = { Needs = "Murderer", Pick = "Sheriff",   IgnoreWall = true, Remote = function() return mm2Remote("Knife", "Events", "HandleTouched") end, Fire = mm2StabFire },
+    ShootMurderer = { Needs = "Sheriff",  Pick = "Murderer",  Remote = function() return mm2Remote("Gun", "Shoot") end, Fire = function(r, t) mm2AimedFire(r, t, "Gun") end },
+    ThrowKnife    = { Needs = "Murderer", Pick = "Nearest",   Remote = function() return mm2Remote("Knife", "Events", "KnifeThrown") end, Fire = function(r, t) mm2AimedFire(r, t, "Knife") end },
+    KillAll       = { Needs = "Murderer", Pick = "All",       IgnoreWall = true, Remote = function() return mm2Remote("Knife", "Events", "HandleTouched") end, Fire = mm2StabFire },
+}
+end
+
+State.MM2 = { Aim = false, XRay = false, Bar = true, AutoGrab = false, WallCheck = true, AntiFling = true, SilentAim = false, Trigger = false, SilentThrow = false,
+    SpamFling = false, FlingAll = false, CoinFarm = false, BagReset = false, KillAllOnFull = false, FlingWhenDone = false }
+State.ESP.GunDropESP = false
+State.ESP.TrapESP = false
+T3.mm2 = {}
+
+if Config.Game == "mm2" then
+do
+    local M = T3.mm2
+    local function log(msg) print("[EggzyMM2] " .. msg) end
+    local function finiteVec(v)
+        return v.X == v.X and v.Y == v.Y and v.Z == v.Z and math.abs(v.X) < 1e5 and math.abs(v.Y) < 1e5 and math.abs(v.Z) < 1e5
+    end
+    -- What you carry decides your role first: the table can lag (you stay "Innocent" in it after picking up the dropped gun) or be empty (hub loaded mid-round).
+    local function myRole()
+        local c, bp = LocalPlayer.Character, LocalPlayer:FindFirstChildOfClass("Backpack")
+        local function has(name) return (c and c:FindFirstChild(name)) or (bp and bp:FindFirstChild(name)) end
+        if has("Knife") then return "Murderer", nil end
+        if has("Gun") then return "Sheriff", nil end
+        local info = MM2Roles.byName[LocalPlayer.Name]
+        return info and info.Role, info
+    end
+    local function objPart(inst)
+        if inst:IsA("BasePart") then return inst end
+        return inst:FindFirstChildWhichIsA("BasePart", true)
+    end
+    local function ownedByPlayer(inst)
+        local a = inst.Parent
+        while a and a ~= Workspace do
+            if a:IsA("Model") and Players:GetPlayerFromCharacter(a) then return true end
+            a = a.Parent
+        end
+        return false
+    end
+    local function matchKind(kind, inst)
+        if not (inst:IsA("BasePart") or inst:IsA("Model") or inst:IsA("Tool")) then return false end
+        local ok, res = pcall(Config.MM2.Match[kind], inst)
+        if not (ok and res) then return false end
+        if inst:IsDescendantOf(ESP_Folder) or ownedByPlayer(inst) then return false end
+        return true
+    end
+
+    -- ---------- targets from the role table ----------
+    local function targetsFor(pick)
+        local out = {}
+        local myRoot = getRoot()
+        local source = MM2Roles.byName
+        if next(source) == nil and (pick == "All" or pick == "Nearest") then
+            -- no role table (hub loaded mid-round): every other player counts, role unknown
+            source = {}
+            for _, p in ipairs(Players:GetPlayers()) do source[p.Name] = { Role = "?", Dead = false } end
+        end
+        for name, info in pairs(source) do
+            local plr = Players:FindFirstChild(name)
+            if plr and plr:IsA("Player") and plr ~= LocalPlayer and not info.Dead then
+                local c = plr.Character
+                local hum = c and c:FindFirstChildOfClass("Humanoid")
+                local root = c and c:FindFirstChild("HumanoidRootPart")
+                if hum and hum.Health > 0 and root and finiteVec(root.Position) then
+                    if pick == "All" or pick == "Nearest" or info.Role == pick then
+                        out[#out + 1] = {
+                            player = plr, char = c, hum = hum, root = root, head = c:FindFirstChild("Head"), role = info.Role,
+                            dist = myRoot and (root.Position - myRoot.Position).Magnitude or 0,
+                        }
+                    end
+                end
+            end
+        end
+        table.sort(out, function(a, b) return a.dist < b.dist end)
+        if pick == "Nearest" and #out > 1 then out = { out[1] } end
+        for i = #out, 31, -1 do out[i] = nil end
+        return out
+    end
+
+    -- ---------- remote-backed actions (UNSET until you capture them) ----------
+    function M.actionReady(id)
+        local a = Config.MM2.Actions[id]
+        return a ~= nil and type(a.Remote) == "function" and type(a.Fire) == "function"
+    end
+    function M.runAction(id, noWallCheck)
+        local a = Config.MM2.Actions[id]
+        if not M.actionReady(id) then
+            log(id .. " is UNSET: run WrenchMM2ActionSpy.lua, do this action once by hand, and paste the log so Remote and Fire can be filled in")
+            return
+        end
+        local role = myRole()
+        if a.Needs and role ~= a.Needs then
+            log(id .. " needs the " .. a.Needs .. " role (yours: " .. tostring(role or "none yet") .. ")")
+            return
+        end
+        local okR, remote = pcall(a.Remote)
+        if not okR or typeof(remote) ~= "Instance" then
+            log(id .. ": Remote() did not return an Instance")
+            return
+        end
+        local targets = targetsFor(a.Pick)
+        local wall = State.MM2.WallCheck and not noWallCheck and not a.IgnoreWall -- stabs go through walls, so Wall Check only gates the aimed actions
+        if wall then
+            local seen = {}
+            for _, t in ipairs(targets) do
+                if M.visible(t.head or t.root, t.char) then seen[#seen + 1] = t end
+            end
+            targets = seen
+        end
+        if #targets == 0 then
+            log(id .. ": no living " .. a.Pick .. " target" .. (wall and " you can see (Wall Check is on)" or " in the role table"))
+            return
+        end
+        for _, t in ipairs(targets) do
+            local ok, err = pcall(a.Fire, remote, t)
+            if not ok then log(id .. " Fire error: " .. tostring(err)) end
+            if #targets > 1 then task.wait(0.05) end
+        end
+    end
+
+    -- ---------- Grab Gun ----------
+    function M.findDropped(kind)
+        local myRoot = getRoot()
+        local best, bestD
+        for _, inst in ipairs(Workspace:GetDescendants()) do
+            if matchKind(kind, inst) then
+                local p = objPart(inst)
+                if p and finiteVec(p.Position) then
+                    local d = myRoot and (p.Position - myRoot.Position).Magnitude or 0
+                    if not best or d < bestD then best, bestD = inst, d end
+                end
+            end
+        end
+        return best
+    end
+    function M.grabGun()
+        local inst = M.findDropped("Gun")
+        if not inst then
+            log("Grab Gun: nothing matched Config.MM2.Match.Gun (assumed names, unverified)")
+            return
+        end
+        local part = objPart(inst)
+        local root = getRoot()
+        if not (part and root) then return end
+        local back = root.CFrame
+        log("Grab Gun: touching " .. inst:GetFullName() .. (Config.MM2.Grab.Teleport and " (teleporting)" or " from here, no teleport"))
+        if typeof(firetouchinterest) == "function" then
+            pcall(function() firetouchinterest(root, part, 0); firetouchinterest(root, part, 1) end)
+        end
+        if Config.MM2.Grab.Teleport then
+            root.CFrame = CFrame.new(part.Position + Vector3.new(0, 2, 0))
+            task.wait(Config.MM2.Grab.Wait)
+            if Config.MM2.Grab.ReturnBack then
+                local r2 = getRoot()
+                if r2 then r2.CFrame = back end
+            end
+        else
+            task.wait(Config.MM2.Grab.Wait)
+        end
+    end
+
+    -- ---------- Added MM2 features: Auto Grab Gun, Wall Check, Silent Aim, Triggerbot, Silent Throw, Kill Target, Fling, Teleport, Anti Fling, Coin Autofarm, bag actions ----------
+    -- Kept in its own block so its locals are released at its end (the main function is close to Luau's 200-local limit).
+    do
+        local function heldTool(name)
+            local c = LocalPlayer.Character
+            return c and c:FindFirstChild(name) or nil
+        end
+        local function haveTool(name)
+            if heldTool(name) then return true end
+            local bp = LocalPlayer:FindFirstChildOfClass("Backpack")
+            return bp ~= nil and bp:FindFirstChild(name) ~= nil
+        end
+        local FL = { token = 0, active = 0 }
+
+        -- Wall Check: true when nothing but the target's own model is between your camera and the part (always true while Wall Check is off).
+        function M.visible(part, char)
+            if not State.MM2.WallCheck then return true end
+            local cam = Workspace.CurrentCamera
+            if not (cam and part) then return false end
+            local params = RaycastParams.new()
+            params.FilterType = Enum.RaycastFilterType.Exclude
+            params.FilterDescendantsInstances = { LocalPlayer.Character }
+            local origin = cam.CFrame.Position
+            local hit = Workspace:Raycast(origin, part.Position - origin, params)
+            return hit == nil or (char ~= nil and hit.Instance:IsDescendantOf(char))
+        end
+
+        -- a target table (same shape targetsFor builds) for one named player, nil when dead / missing
+        function M.targetFor(plr)
+            if not (plr and plr.Parent and plr ~= LocalPlayer) then return nil end
+            local c = plr.Character
+            local hum = c and c:FindFirstChildOfClass("Humanoid")
+            local root = c and c:FindFirstChild("HumanoidRootPart")
+            if not (hum and hum.Health > 0 and root and finiteVec(root.Position)) then return nil end
+            local myRoot = getRoot()
+            local info = MM2Roles.byName[plr.Name]
+            return {
+                player = plr, char = c, hum = hum, root = root, head = c:FindFirstChild("Head"), role = info and info.Role,
+                dist = myRoot and (root.Position - myRoot.Position).Magnitude or 0,
+            }
+        end
+        local function pickedPlayer(name)
+            return name and Players:FindFirstChild(name) or nil
+        end
+
+        -- ----- Anti Fling: other players' parts stop colliding with you (client only), and an impossible spin or speed on your root is cancelled -----
+        track(RunService.Stepped:Connect(function()
+            if not State.MM2.AntiFling or FL.active > 0 then return end
+            for _, plr in ipairs(Players:GetPlayers()) do
+                local c = plr ~= LocalPlayer and plr.Character
+                if c then
+                    for _, d in ipairs(c:GetChildren()) do
+                        if d:IsA("BasePart") and d.CanCollide then d.CanCollide = false end
+                    end
+                end
+            end
+            local r = getRoot()
+            if r and not State.Fly then
+                local cfg = Config.MM2.AntiFling
+                if r.AssemblyAngularVelocity.Magnitude > cfg.MaxSpin then r.AssemblyAngularVelocity = Vector3.zero end
+                if r.AssemblyLinearVelocity.Magnitude > cfg.MaxSpeed then r.AssemblyLinearVelocity = Vector3.zero end
+            end
+        end))
+
+        -- ----- Silent Aim: while you hold the Gun, your own Gun.Shoot call gets the murderer's position as its second argument -----
+        local silent = { pos = nil, remote = nil, hooked = false }
+        local function installSilentHook()
+            if silent.hooked then return true end
+            if not (hookmetamethod and getnamecallmethod and newcclosure and checkcaller) then
+                log("Silent Aim: this executor lacks hookmetamethod / getnamecallmethod / newcclosure / checkcaller")
+                return false
+            end
+            local setNC = setnamecallmethod
+            local ok, err = pcall(function()
+                local old
+                old = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+                    local method = getnamecallmethod()
+                    local pos, rem = silent.pos, silent.remote
+                    -- only property reads and plain calls in here: a method call would overwrite the namecall method before old() runs
+                    if pos and rem and method == "FireServer" and rawequal(self, rem) and select("#", ...) == 2 and not checkcaller() then
+                        local a1, a2 = ...
+                        if typeof(a1) == "CFrame" and typeof(a2) == "CFrame" then
+                            if setNC then setNC(method) end
+                            return old(self, a1, CFrame.new(pos))
+                        end
+                    end
+                    if setNC and method then setNC(method) end
+                    return old(self, ...)
+                end))
+            end)
+            if not ok then
+                log("Silent Aim: hook failed: " .. tostring(err))
+                return false
+            end
+            silent.hooked = true
+            log("Silent Aim: hook installed (second Shoot argument = murderer position is inferred from your capture, not proven)")
+            return true
+        end
+        function M.setSilentAim(on)
+            if on and not installSilentHook() then on = false end
+            State.MM2.SilentAim = on
+        end
+        task.spawn(function()
+            while Alive do
+                task.wait(0.03)
+                local pos, rem = nil, nil
+                if State.MM2.SilentAim and silent.hooked then
+                    local gun = heldTool("Gun")
+                    rem = gun and gun:FindFirstChild("Shoot") or nil
+                    local t = rem and targetsFor("Murderer")[1]
+                    if t then
+                        local part = t.char:FindFirstChild(Config.MM2.Aim.Part) or t.root
+                        if part and finiteVec(part.Position) and M.visible(part, t.char) then pos = part.Position end
+                    end
+                end
+                silent.pos, silent.remote = pos, rem
+            end
+            silent.pos, silent.remote = nil, nil
+        end)
+
+        -- ----- Triggerbot: fires the Gun.Shoot action when the murderer is under your crosshair -----
+        local lastShot = 0
+        task.spawn(function()
+            while Alive do
+                task.wait(0.05)
+                if State.MM2.Trigger and heldTool("Gun") and not UserInputService:GetFocusedTextBox() and os.clock() - lastShot >= Config.MM2.Trigger.Cooldown then
+                    local t = targetsFor("Murderer")[1]
+                    local cam = Workspace.CurrentCamera
+                    if t and cam then
+                        local loc = UserInputService:GetMouseLocation()
+                        local ray = cam:ViewportPointToRay(loc.X, loc.Y)
+                        local params = RaycastParams.new()
+                        if State.MM2.WallCheck then
+                            params.FilterType = Enum.RaycastFilterType.Exclude
+                            params.FilterDescendantsInstances = { LocalPlayer.Character }
+                        else
+                            params.FilterType = Enum.RaycastFilterType.Include
+                            params.FilterDescendantsInstances = { t.char }
+                        end
+                        local hit = Workspace:Raycast(ray.Origin, ray.Direction * Config.MM2.Trigger.MaxDist, params)
+                        if hit and hit.Instance:IsDescendantOf(t.char) then
+                            lastShot = os.clock()
+                            local a = Config.MM2.Actions.ShootMurderer
+                            local okR, remote = pcall(a.Remote)
+                            if okR and typeof(remote) == "Instance" then
+                                local okF, err = pcall(a.Fire, remote, t)
+                                if not okF then log("Triggerbot Fire error: " .. tostring(err)) end
+                            end
+                        end
+                    end
+                end
+            end
+        end)
+
+        -- ----- Silent Throw: right click throws the knife at the nearest player (Murderer only, Wall Check not applied) -----
+        local lastThrow = 0
+        track(UserInputService.InputBegan:Connect(function(input, processed)
+            if processed or not State.MM2.SilentThrow then return end
+            if input.UserInputType ~= Enum.UserInputType.MouseButton2 then return end
+            if not heldTool("Knife") or os.clock() - lastThrow < Config.MM2.Throw.Cooldown then return end
+            lastThrow = os.clock()
+            task.spawn(M.runAction, "ThrowKnife", true)
+        end))
+
+        -- ----- Kill Target: stab the player picked in the Target list -----
+        function M.killTarget()
+            local t = M.targetFor(pickedPlayer(State.MM2.StabTarget))
+            if not t then log("Kill Target: pick a living player first") return end
+            if myRole() ~= "Murderer" then log("Kill Target needs the Murderer role (yours: " .. tostring(myRole() or "none yet") .. ")") return end
+            local a = Config.MM2.Actions.KillSheriff
+            local okR, remote = pcall(a.Remote)
+            if not (okR and typeof(remote) == "Instance") then log("Kill Target: knife remote not found (is the Knife in your hand or backpack?)") return end
+            local ok, err = pcall(a.Fire, remote, t)
+            if not ok then log("Kill Target Fire error: " .. tostring(err)) end
+        end
+
+        -- ----- Teleport -----
+        local function tpTo(t)
+            local root = getRoot()
+            if not (root and t) then return end
+            root.CFrame = t.root.CFrame * CFrame.new(0, 0, Config.MM2.TeleportBehind)
+        end
+        function M.tpToRole(role)
+            local t = targetsFor(role)[1]
+            if not t then log("Teleport: no living " .. role .. " in the role table") return end
+            tpTo(t)
+        end
+        function M.tpToPicked()
+            local t = M.targetFor(pickedPlayer(State.MM2.PlayerTarget))
+            if not t then log("Teleport: pick a living player first") return end
+            tpTo(t)
+        end
+
+        -- ----- Fling: your root part sits inside the target's and spins (physics on your side; the spin value is uncalibrated and untested) -----
+        local function flingOnce(plr, token)
+            local t = M.targetFor(plr)
+            local myRoot = getRoot()
+            if not (t and myRoot) then return end
+            FL.active += 1
+            local back = myRoot.CFrame
+            local noclipWas = State.Noclip
+            State.Noclip = false
+            local ok, err = pcall(function()
+                for _, d in ipairs(t.char:GetChildren()) do
+                    if d:IsA("BasePart") then d.CanCollide = true end
+                end
+                local t0 = os.clock()
+                while Alive and token == FL.token and os.clock() - t0 < Config.MM2.Fling.Seconds do
+                    local r = getRoot()
+                    local tr = t.char:FindFirstChild("HumanoidRootPart")
+                    if not (r and tr) then break end
+                    r.CFrame = tr.CFrame
+                    r.AssemblyAngularVelocity = Vector3.new(0, Config.MM2.Fling.Spin, 0)
+                    r.AssemblyLinearVelocity = Vector3.zero
+                    RunService.Heartbeat:Wait()
+                end
+            end)
+            if not ok then log("Fling error: " .. tostring(err)) end
+            local r2 = getRoot()
+            if r2 then
+                r2.AssemblyAngularVelocity = Vector3.zero
+                r2.AssemblyLinearVelocity = Vector3.zero
+                r2.CFrame = back
+            end
+            State.Noclip = noclipWas
+            FL.active -= 1
+        end
+        function M.stopFling()
+            FL.token += 1
+            State.MM2.FlingAll = false
+            State.MM2.SpamFling = false
+        end
+        local function newFling()
+            M.stopFling()
+            return FL.token
+        end
+        function M.flingRole(role)
+            local t = targetsFor(role)[1]
+            if not t then log("Fling: no living " .. role .. " in the role table") return end
+            task.spawn(flingOnce, t.player, newFling())
+        end
+        function M.flingPicked()
+            local plr = pickedPlayer(State.MM2.PlayerTarget)
+            if not M.targetFor(plr) then log("Fling Player: pick a living player first") return end
+            task.spawn(flingOnce, plr, newFling())
+        end
+        function M.toggleFlingAll()
+            if State.MM2.FlingAll then M.stopFling() return end
+            local token = newFling()
+            State.MM2.FlingAll = true
+            task.spawn(function()
+                while Alive and token == FL.token do
+                    local any = false
+                    for _, plr in ipairs(Players:GetPlayers()) do
+                        if not (Alive and token == FL.token) then break end
+                        if plr ~= LocalPlayer and M.targetFor(plr) then
+                            any = true
+                            flingOnce(plr, token)
+                            task.wait(0.15)
+                        end
+                    end
+                    if not any then task.wait(1) end
+                end
+            end)
+        end
+        function M.setSpamFling(on)
+            if not on then M.stopFling() return end
+            local token = newFling()
+            State.MM2.SpamFling = true
+            task.spawn(function()
+                while Alive and token == FL.token do
+                    local plr = pickedPlayer(State.MM2.PlayerTarget)
+                    if plr and M.targetFor(plr) then flingOnce(plr, token) else task.wait(0.5) end
+                    task.wait(0.15)
+                end
+            end)
+        end
+
+        -- ----- Auto Grab Gun: no teleport. Config.MM2.GrabGun.Fire (from the other script's grab) is used when set, otherwise a touch from where you stand -----
+        local grabToken = 0
+        function M.setAutoGrab(on)
+            grabToken += 1
+            local token = grabToken
+            State.MM2.AutoGrab = on
+            if not on then return end
+            task.spawn(function()
+                while Alive and token == grabToken do
+                    task.wait(Config.MM2.GrabGun.Interval)
+                    if not haveTool("Gun") and myRole() ~= "Murderer" then
+                        local inst = M.findDropped("Gun")
+                        local part = inst and objPart(inst)
+                        local root = getRoot()
+                        if part and root and finiteVec(part.Position) then
+                            local g = Config.MM2.GrabGun
+                            local usedFire = type(g.Fire) == "function"
+                            if usedFire then
+                                local ok, err = pcall(g.Fire, inst, part)
+                                if not ok then log("Auto Grab Gun: Fire error: " .. tostring(err)) end
+                            elseif typeof(firetouchinterest) == "function" then
+                                pcall(function()
+                                    firetouchinterest(root, part, 0)
+                                    task.wait(0.05)
+                                    firetouchinterest(root, part, 1)
+                                end)
+                            else
+                                log("Auto Grab Gun: Config.MM2.GrabGun.Fire is unset and this executor has no firetouchinterest")
+                                State.MM2.AutoGrab = false
+                                return
+                            end
+                            task.wait(0.5)
+                            if not haveTool("Gun") and not usedFire and g.Blink then
+                                log("Auto Grab Gun: the touch from here did not give the gun, blinking to it and back")
+                                pcall(M.grabGun)
+                                task.wait(0.3)
+                            end
+                            if haveTool("Gun") then
+                                log("Auto Grab Gun: got the gun")
+                            else
+                                log("Auto Grab Gun: " .. (usedFire and "Fire" or "a touch from here") .. " did not give the gun. Config.MM2.GrabGun.Blink = true would teleport to it and back. Waiting " .. g.Cooldown .. " s")
+                                task.wait(g.Cooldown)
+                            end
+                        end
+                    end
+                end
+            end)
+        end
+
+        -- ----- Coin Autofarm + bag actions. Config.MM2.Coins.Match and Config.MM2.Bag.IsFull are UNSET (no capture): turning a toggle on prints what the hub can see instead -----
+        function M.scanForCollectables()
+            local found, n = {}, 0
+            for _, inst in ipairs(Workspace:GetDescendants()) do
+                if inst:IsA("BasePart") then
+                    local nm = inst.Name:lower()
+                    if nm:find("coin", 1, true) or nm:find("candy", 1, true) then
+                        n += 1
+                        if #found < 12 then found[#found + 1] = inst:GetFullName() .. " (" .. inst.ClassName .. ")" end
+                    end
+                end
+            end
+            log(string.format("Coin Autofarm: Config.MM2.Coins.Match is UNSET. %d parts in Workspace have coin or candy in their name%s", n, n > 0 and ", first ones:" or ""))
+            for _, line in ipairs(found) do log("  " .. line) end
+            log("Paste these lines (during a round, with coins on the map) so Match can be filled in.")
+        end
+        function M.scanForBag()
+            local found = {}
+            local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+            if pg then
+                for _, inst in ipairs(pg:GetDescendants()) do
+                    if inst:IsA("TextLabel") and inst.Text:match("%d+%s*/%s*%d+") and #found < 15 then
+                        found[#found + 1] = inst:GetFullName() .. ' = "' .. inst.Text .. '"'
+                    end
+                end
+            end
+            log("Bag actions: Config.MM2.Bag.IsFull is UNSET. TextLabels in your PlayerGui that read like a count (a / b):")
+            for _, line in ipairs(found) do log("  " .. line) end
+            log("Fill your bag, then paste these lines so IsFull can read it.")
+        end
+
+        function M.dispatchDone(reason)
+            log("done: " .. reason)
+            local fullReason = reason == "bag full"
+            if State.MM2.KillAllOnFull and fullReason and myRole() == "Murderer" then task.spawn(M.runAction, "KillAll", true) end
+            if State.MM2.FlingWhenDone then M.flingRole("Murderer") end
+            if State.MM2.BagReset and fullReason then
+                task.delay((State.MM2.KillAllOnFull or State.MM2.FlingWhenDone) and 3 or 0.2, function()
+                    local _, hum = getRoot()
+                    if hum and hum.Health > 0 then hum.Health = 0 end
+                end)
+            end
+        end
+        local watcher = { running = false, wasFull = false }
+        local function bagActionOn()
+            return State.MM2.BagReset or State.MM2.KillAllOnFull or State.MM2.FlingWhenDone
+        end
+        local function startWatcher()
+            if watcher.running then return end
+            watcher.running = true
+            task.spawn(function()
+                while Alive and bagActionOn() do
+                    task.wait(0.5)
+                    local f = Config.MM2.Bag.IsFull
+                    if type(f) == "function" then
+                        local ok, full = pcall(f)
+                        if ok then
+                            if full == true and not watcher.wasFull then M.dispatchDone("bag full") end
+                            watcher.wasFull = full == true
+                        end
+                    end
+                end
+                watcher.running = false
+            end)
+        end
+        -- key = the State.MM2 flag; needsCoins = this toggle can also work from the coin path alone
+        function M.setBagAction(key, on, needsCoinsOk)
+            if on and type(Config.MM2.Bag.IsFull) ~= "function" and not (needsCoinsOk and type(Config.MM2.Coins.Match) == "function") then
+                State.MM2[key] = false
+                M.scanForBag()
+                if needsCoinsOk then M.scanForCollectables() end
+                return
+            end
+            State.MM2[key] = on
+            if on then startWatcher() end
+        end
+
+        local coinToken = 0
+        local function nearestCoin()
+            local best, bestD
+            local root = getRoot()
+            for _, inst in ipairs(Workspace:GetDescendants()) do
+                if inst:IsA("BasePart") then
+                    local ok, res = pcall(Config.MM2.Coins.Match, inst)
+                    if ok and res then
+                        local d = root and (inst.Position - root.Position).Magnitude or 0
+                        if not best or d < bestD then best, bestD = inst, d end
+                    end
+                end
+            end
+            return best
+        end
+        function M.setCoinFarm(on)
+            coinToken += 1
+            local token = coinToken
+            if on and type(Config.MM2.Coins.Match) ~= "function" then
+                State.MM2.CoinFarm = false
+                M.scanForCollectables()
+                return
+            end
+            State.MM2.CoinFarm = on
+            if not on then return end
+            task.spawn(function()
+                local target, nextScan, emptySince, announced = nil, 0, nil, false
+                while Alive and token == coinToken do
+                    local dt = RunService.Heartbeat:Wait()
+                    local root = getRoot()
+                    if root then
+                        if (not target or not target.Parent) and os.clock() >= nextScan then
+                            target = nearestCoin()
+                            nextScan = os.clock() + 0.4
+                            if target then
+                                emptySince, announced = nil, false
+                            else
+                                emptySince = emptySince or os.clock()
+                                if not announced and os.clock() - emptySince >= Config.MM2.Coins.EmptySeconds then
+                                    announced = true
+                                    M.dispatchDone("coins ran out")
+                                end
+                            end
+                        end
+                        if target and target.Parent and finiteVec(target.Position) then
+                            local to = target.Position - root.Position
+                            local dist = to.Magnitude
+                            if dist > 0.25 then
+                                root.CFrame = root.CFrame + to.Unit * math.min(dist, Config.MM2.Coins.Speed * dt)
+                                root.AssemblyLinearVelocity = Vector3.zero
+                            end
+                        end
+                    end
+                end
+            end)
+        end
+
+        -- one place that undoes everything above (the shutdown path calls it)
+        function M.stopAddedFeatures()
+            M.stopFling()
+            pcall(M.setAutoGrab, false)
+            pcall(M.setCoinFarm, false)
+            State.MM2.SilentAim, State.MM2.Trigger, State.MM2.SilentThrow = false, false, false
+            State.MM2.BagReset, State.MM2.KillAllOnFull, State.MM2.FlingWhenDone = false, false, false
+            silent.pos, silent.remote = nil, nil -- the hook itself cannot be removed, it just passes every call through now
+        end
+    end
+
+    -- ---------- Aimbot (camera) ----------
+    local AIM_BIND = "EggzyMM2Aim"
+    local function pickAimPart(cam)
+        local role = myRole()
+        local look = cam.CFrame.LookVector
+        local maxAng = math.rad(Config.MM2.Aim.FovDeg)
+        local best, bestAng
+        for _, t in ipairs(targetsFor(role == "Murderer" and "All" or "Murderer")) do
+            local part = t.char:FindFirstChild(Config.MM2.Aim.Part) or t.root
+            if part and finiteVec(part.Position) then
+                local dir = part.Position - cam.CFrame.Position
+                if dir.Magnitude > 0.1 then
+                    local ang = math.acos(math.clamp(look:Dot(dir.Unit), -1, 1))
+                    if ang <= maxAng and (not bestAng or ang < bestAng) then best, bestAng = part, ang end
+                end
+            end
+        end
+        return best
+    end
+    function M.setAim(on)
+        State.MM2.Aim = on
+        pcall(function() RunService:UnbindFromRenderStep(AIM_BIND) end)
+        if not on then return end
+        RunService:BindToRenderStep(AIM_BIND, Enum.RenderPriority.Camera.Value + 1, function()
+            if UserInputService:GetFocusedTextBox() then return end
+            local cam = Workspace.CurrentCamera
+            if not cam then return end
+            local part = pickAimPart(cam)
+            if not part then return end
+            cam.CFrame = cam.CFrame:Lerp(CFrame.lookAt(cam.CFrame.Position, part.Position), Config.MM2.Aim.Smoothing)
+        end)
+    end
+
+    -- ---------- Free X-Ray ----------
+    local XR = { parts = setmetatable({}, { __mode = "k" }), conn = nil, token = 0 }
+    local function xrayApply(p)
+        if not p:IsA("BasePart") or p:IsA("Terrain") or p.Transparency >= 0.95 then return end
+        local s = p.Size
+        if math.max(s.X, s.Y, s.Z) < Config.MM2.XRay.MinSize then return end
+        if p:IsDescendantOf(ESP_Folder) then return end
+        local m = p:FindFirstAncestorOfClass("Model")
+        if m and (m:FindFirstChildOfClass("Humanoid") or Players:GetPlayerFromCharacter(m)) then return end
+        pcall(function()
+            p.LocalTransparencyModifier = Config.MM2.XRay.Transparency
+            XR.parts[p] = true
+        end)
+    end
+    -- puts back every part still sitting at the X-Ray transparency value, including ones this copy never recorded (left by an older copy)
+    function M.xraySweep()
+        task.spawn(function()
+            local n = 0
+            for _, inst in ipairs(Workspace:GetDescendants()) do
+                if not Alive or State.MM2.XRay then return end
+                if inst:IsA("BasePart") and math.abs(inst.LocalTransparencyModifier - Config.MM2.XRay.Transparency) < 0.001 then
+                    pcall(function() inst.LocalTransparencyModifier = 0 end)
+                end
+                n += 1
+                if n % 400 == 0 then task.wait() end
+            end
+        end)
+    end
+    function M.setXRay(on)
+        State.MM2.XRay = on
+        XR.token += 1
+        local token = XR.token
+        if XR.conn then XR.conn:Disconnect(); XR.conn = nil end
+        if on then
+            XR.conn = Workspace.DescendantAdded:Connect(function(inst)
+                if inst:IsA("BasePart") then task.defer(xrayApply, inst) end
+            end)
+            task.spawn(function()
+                local n = 0
+                for _, inst in ipairs(Workspace:GetDescendants()) do
+                    if token ~= XR.token or not Alive then return end
+                    if inst:IsA("BasePart") then xrayApply(inst) end
+                    n += 1
+                    if n % 400 == 0 then task.wait() end
+                end
+            end)
+        else
+            local list = {}
+            for p in pairs(XR.parts) do list[#list + 1] = p end
+            XR.parts = setmetatable({}, { __mode = "k" })
+            task.spawn(function()
+                for i, p in ipairs(list) do
+                    pcall(function() p.LocalTransparencyModifier = 0 end)
+                    if i % 400 == 0 then task.wait() end
+                end
+                M.xraySweep()
+            end)
+        end
+    end
+
+    -- ---------- Dropped Gun ESP / Trap ESP ----------
+    local OBJ = {
+        Gun  = { key = "GunDropESP", label = "Dropped Gun", color = Color3.fromRGB(70, 140, 255), set = {}, ui = {}, seen = {}, token = 0 },
+        Trap = { key = "TrapESP",    label = "Trap",        color = Color3.fromRGB(255, 50, 50),  set = {}, ui = {}, seen = {}, token = 0 },
+    }
+    local objAddConn, objRemConn
+    local function objDestroyUi(ui)
+        pcall(function() if ui.gui then ui.gui:Destroy() end end)
+        pcall(function() if ui.hl then ui.hl:Destroy() end end)
+    end
+    local function objNote(kind, o, inst)
+        o.set[inst] = true
+        if not o.seen[inst.Name] then
+            o.seen[inst.Name] = true
+            log(o.label .. " ESP matched " .. inst:GetFullName() .. " (name match is an assumption, tell me if it is the wrong object)")
+        end
+    end
+    local function objSync()
+        local any = State.ESP.GunDropESP or State.ESP.TrapESP
+        if any and not objAddConn then
+            objAddConn = Workspace.DescendantAdded:Connect(function(inst)
+                for kind, o in pairs(OBJ) do
+                    if State.ESP[o.key] and matchKind(kind, inst) then objNote(kind, o, inst) end
+                end
+            end)
+            objRemConn = Workspace.DescendantRemoving:Connect(function(inst)
+                for _, o in pairs(OBJ) do
+                    o.set[inst] = nil
+                    local ui = o.ui[inst]
+                    if ui then objDestroyUi(ui); o.ui[inst] = nil end
+                end
+            end)
+        elseif not any and objAddConn then
+            objAddConn:Disconnect(); objAddConn = nil
+            objRemConn:Disconnect(); objRemConn = nil
+        end
+    end
+    function M.setObjEsp(kind, on)
+        local o = OBJ[kind]
+        State.ESP[o.key] = on
+        o.token += 1
+        local token = o.token
+        o.set = {}
+        for inst, ui in pairs(o.ui) do objDestroyUi(ui); o.ui[inst] = nil end
+        objSync()
+        if on then
+            task.spawn(function()
+                local n = 0
+                for _, inst in ipairs(Workspace:GetDescendants()) do
+                    if token ~= o.token or not Alive then return end
+                    if matchKind(kind, inst) then objNote(kind, o, inst) end
+                    n += 1
+                    if n % 400 == 0 then task.wait() end
+                end
+                if not next(o.set) then
+                    log(o.label .. " ESP: nothing matched yet (Config.MM2.Match." .. kind .. " is an unverified name guess, a new match is picked up when it spawns)")
+                end
+            end)
+        end
+    end
+    local function hasKeptAncestor(set, inst)
+        local a = inst.Parent
+        while a and a ~= Workspace do
+            if set[a] then return true end
+            a = a.Parent
+        end
+        return false
+    end
+    task.spawn(function()
+        while Alive do
+            task.wait(0.25)
+            local myRoot = getRoot()
+            for _, o in pairs(OBJ) do
+                if State.ESP[o.key] then
+                    local list = {}
+                    for inst in pairs(o.set) do
+                        if inst.Parent and inst:IsDescendantOf(Workspace) then
+                            local part = objPart(inst)
+                            if part and finiteVec(part.Position) and not hasKeptAncestor(o.set, inst) then
+                                list[#list + 1] = { inst = inst, part = part, dist = myRoot and (part.Position - myRoot.Position).Magnitude or 0 }
+                            end
+                        else
+                            o.set[inst] = nil
+                        end
+                    end
+                    table.sort(list, function(a, b) return a.dist < b.dist end)
+                    local keep = {}
+                    for i, e in ipairs(list) do
+                        if i > Config.MM2.ObjEsp.MaxLabels then break end
+                        keep[e.inst] = true
+                        local ui = o.ui[e.inst]
+                        if not ui then
+                            local gui = Instance.new("BillboardGui")
+                            gui.Name = "EggzyMM2Obj"
+                            gui.Adornee = e.part
+                            gui.Size = UDim2.fromOffset(180, 20)
+                            gui.StudsOffset = Vector3.new(0, 2.5, 0)
+                            gui.AlwaysOnTop = true
+                            gui.MaxDistance = Config.ESPSettings.MaxDistance
+                            gui.Parent = ESP_Folder
+                            local text = Instance.new("TextLabel")
+                            text.Size = UDim2.fromScale(1, 1)
+                            text.BackgroundTransparency = 1
+                            text.TextColor3 = o.color
+                            text.TextStrokeTransparency = 0
+                            text.Font = Enum.Font.GothamBold
+                            text.TextSize = 13
+                            text.Parent = gui
+                            ui = { gui = gui, text = text }
+                            o.ui[e.inst] = ui
+                        end
+                        ui.text.Text = string.format("%s | %d studs", o.label, math.floor(e.dist + 0.5))
+                        if i <= Config.MM2.ObjEsp.MaxHighlights then
+                            if not ui.hl then
+                                local hl = Instance.new("Highlight")
+                                hl.Name = "EggzyMM2ObjHL"
+                                hl.Adornee = e.inst
+                                hl.FillColor = o.color
+                                hl.FillTransparency = 0.5
+                                hl.OutlineColor = o.color
+                                hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                                hl.Parent = ESP_Folder
+                                ui.hl = hl
+                            end
+                        elseif ui.hl then
+                            pcall(function() ui.hl:Destroy() end)
+                            ui.hl = nil
+                        end
+                    end
+                    for inst, ui in pairs(o.ui) do
+                        if not keep[inst] then objDestroyUi(ui); o.ui[inst] = nil end
+                    end
+                end
+            end
+        end
+    end)
+
+    -- ---------- the tile bar ----------
+    local TILES = {
+        { text = "KILL\nSHERIFF",   ico = "skull", action = "KillSheriff" },
+        { text = "FREE\nX-RAY",     ico = "eye", on = function() return State.MM2.XRay end,    click = function() M.setXRay(not State.MM2.XRay) end },
+        { text = "SHOOT\nMURDERER", ico = "crosshair", action = "ShootMurderer" },
+        { text = "GRAB\nGUN",       ico = "pistol", click = function() M.grabGun() end },
+        { text = "AIMBOT",          ico = "aim", on = function() return State.MM2.Aim end,
+          dyn = function() return "AIMBOT\n" .. (State.MM2.Aim and "ON" or "OFF") end, click = function() M.setAim(not State.MM2.Aim) end },
+        { text = "THROW\nKNIFE",    ico = "knife", action = "ThrowKnife" },
+        { text = "KILL ALL\nMURDER ONLY", ico = "cross", action = "KillAll" },
+        { text = "FLY",            ico = "plane", on = function() return State.Fly end,
+          click = function() State.Fly = not State.Fly; if State.Fly then startFly() else stopFly() end end },
+        { text = "NOCLIP",         ico = "ghost", on = function() return State.Noclip end,  click = function() State.Noclip = not State.Noclip end },
+    }
+
+    local sg = Instance.new("ScreenGui")
+    sg.Name = "EggzyMM2Bar"
+    sg.ResetOnSpawn = false
+    sg.DisplayOrder = 999998
+    sg.IgnoreGuiInset = true
+    sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    sg.Parent = guiParent()
+    M.barGui = sg
+
+    local holder = Instance.new("Frame")
+    holder.Name = "Tiles"
+    holder.AnchorPoint = Vector2.new(0.5, 1)
+    holder.Position = UDim2.new(0.5, 0, 1, -14)
+    holder.Size = UDim2.new(0.92, 0, 0, 190)
+    holder.BackgroundTransparency = 1
+    holder.Parent = sg
+    local widthCap = Instance.new("UISizeConstraint")
+    widthCap.MaxSize = Vector2.new(820, 190) -- 9 tiles in one row (9 x 84 + 8 x 8)
+    widthCap.Parent = holder
+    local layout = Instance.new("UIListLayout")
+    layout.FillDirection = Enum.FillDirection.Horizontal
+    layout.Wraps = true
+    layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+    layout.VerticalAlignment = Enum.VerticalAlignment.Bottom
+    layout.Padding = UDim.new(0, 8)
+    layout.SortOrder = Enum.SortOrder.LayoutOrder
+    layout.Parent = holder
+
+    -- Drag any tile to move the bar (a press that moves more than 8 px is a drag and does not click). The position is kept in EggzyMM2Bar.txt as screen fractions.
+    local POS_FILE = "EggzyMM2Bar.txt"
+    pcall(function()
+        if typeof(isfile) == "function" and isfile(POS_FILE) then
+            local fx, fy = readfile(POS_FILE):match("^%s*([%d%.]+),([%d%.]+)%s*$")
+            fx, fy = tonumber(fx), tonumber(fy)
+            if fx and fy and fx > 0 and fx < 1 and fy > 0 and fy <= 1 then
+                holder.Position = UDim2.fromScale(fx, fy)
+            end
+        end
+    end)
+    local function savePos()
+        pcall(function()
+            local size = sg.AbsoluteSize
+            if size.X < 1 or size.Y < 1 then return end
+            local px = holder.AbsolutePosition.X + holder.AbsoluteSize.X / 2
+            local py = holder.AbsolutePosition.Y + holder.AbsoluteSize.Y
+            writefile(POS_FILE, string.format("%.4f,%.4f", px / size.X, py / size.Y))
+        end)
+    end
+    local drag = nil
+    M.dragMoved = false
+    track(UserInputService.InputChanged:Connect(function(input)
+        if not drag then return end
+        if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then return end
+        local dx, dy = input.Position.X - drag.sx, input.Position.Y - drag.sy
+        if not M.dragMoved and math.sqrt(dx * dx + dy * dy) < 8 then return end
+        M.dragMoved = true
+        local size = sg.AbsoluteSize
+        local px = math.clamp(drag.px + dx, 60, math.max(60, size.X - 60))
+        local py = math.clamp(drag.py + dy, 90, math.max(90, size.Y))
+        holder.Position = UDim2.fromOffset(px, py)
+    end))
+    track(UserInputService.InputEnded:Connect(function(input)
+        if drag and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+            if M.dragMoved then savePos() end
+            drag = nil
+        end
+    end))
+
+    -- Icons are drawn from Frames (x, y, w, h in a 30x30 box). fill = solid yellow, ring = yellow outline (o.ring = thickness), cut = tile-colored hole.
+    local ICONS = {
+        skull = {
+            { 3, 1, 24, 21, { round = true } }, { 8, 17, 14, 9, { round = 2 } },
+            { 8, 9, 5, 6, { round = true, cut = true } }, { 17, 9, 5, 6, { round = true, cut = true } },
+            { 12, 20, 2, 6, { cut = true } }, { 16, 20, 2, 6, { cut = true } },
+        },
+        eye = { { 1, 7, 28, 16, { ring = 3, round = true } }, { 10, 10, 10, 10, { round = true } } },
+        crosshair = {
+            { 3, 3, 24, 24, { ring = 3, round = true } }, { 0, 14, 30, 2, {} }, { 14, 0, 2, 30, {} },
+            { 10, 10, 10, 10, { round = true, cut = true } },
+        },
+        pistol = { { 3, 6, 24, 8, { round = 2 } }, { 5, 12, 9, 16, { round = 2, rot = 8 } }, { 14, 14, 9, 9, { ring = 2, round = true } } },
+        aim = {
+            { 4, 4, 22, 22, { ring = 3, round = true } }, { 11, 11, 8, 8, { round = true } },
+            { 14, 0, 2, 6, {} }, { 14, 24, 2, 6, {} }, { 0, 14, 6, 2, {} }, { 24, 14, 6, 2, {} },
+        },
+        knife = { { 9, 9, 18, 6, { rot = -45, round = 2 } }, { 4, 19, 9, 5, { rot = -45, round = 1 } }, { 9, 14, 3, 11, { rot = -45 } } },
+        cross = { { 0, 13, 30, 4, { rot = 45, round = 1 } }, { 0, 13, 30, 4, { rot = -45, round = 1 } } },
+        plane = { { 2, 13, 26, 4, { rot = -45, round = 2 } }, { 15, 4, 4, 18, { rot = -45, round = 2 } }, { 6, 18, 3, 9, { rot = -45, round = 1 } } },
+        ghost = {
+            { 5, 1, 20, 20, { round = true } }, { 5, 11, 20, 15, {} },
+            { 8, 23, 5, 5, { round = true, cut = true } }, { 17, 23, 5, 5, { round = true, cut = true } },
+            { 10, 9, 3, 5, { round = true, cut = true } }, { 17, 9, 3, 5, { round = true, cut = true } },
+        },
+    }
+
+    for i, def in ipairs(TILES) do
+        local btn = Instance.new("TextButton")
+        btn.Name = "Tile" .. i
+        btn.LayoutOrder = i
+        btn.Size = UDim2.fromOffset(84, 84)
+        btn.BackgroundColor3 = Theme.Surface
+        btn.BackgroundTransparency = 0.1
+        btn.BorderSizePixel = 0
+        btn.AutoButtonColor = false
+        btn.Text = ""
+        btn.Parent = holder
+        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 14)
+        local stroke = Instance.new("UIStroke")
+        stroke.Color = Theme.BorderSoft
+        stroke.Thickness = 1
+        stroke.Parent = btn
+
+        local ico = Instance.new("Frame")
+        ico.Name = "Icon"
+        ico.Position = UDim2.fromOffset(27, 9)
+        ico.Size = UDim2.fromOffset(30, 30)
+        ico.BackgroundTransparency = 1
+        ico.Parent = btn
+        def.fills, def.strokes = {}, {}
+        for _, sh in ipairs(ICONS[def.ico] or {}) do
+            local x, y, w, h, o = sh[1], sh[2], sh[3], sh[4], sh[5]
+            local f = Instance.new("Frame")
+            f.BorderSizePixel = 0
+            f.Position = UDim2.fromOffset(x, y)
+            f.Size = UDim2.fromOffset(w, h)
+            f.Rotation = o.rot or 0
+            f.Parent = ico
+            if o.round then
+                local c = Instance.new("UICorner")
+                c.CornerRadius = o.round == true and UDim.new(1, 0) or UDim.new(0, o.round)
+                c.Parent = f
+            end
+            if o.ring then
+                f.BackgroundTransparency = 1
+                local st = Instance.new("UIStroke")
+                st.Thickness = o.ring
+                st.Color = Theme.Accent
+                st.Parent = f
+                def.strokes[#def.strokes + 1] = st
+            elseif o.cut then
+                f.BackgroundColor3 = Theme.Surface
+            else
+                f.BackgroundColor3 = Theme.Accent
+                def.fills[#def.fills + 1] = f
+            end
+        end
+
+        local label = Instance.new("TextLabel")
+        label.Position = UDim2.fromOffset(4, 42)
+        label.Size = UDim2.new(1, -8, 0, 28)
+        label.BackgroundTransparency = 1
+        label.Text = def.text
+        label.TextColor3 = Theme.TextDim
+        label.Font = Enum.Font.GothamBold
+        label.TextSize = 10
+        label.TextWrapped = true
+        label.Parent = btn
+
+        local bar = Instance.new("Frame")
+        bar.Size = UDim2.fromOffset(40, 3)
+        bar.Position = UDim2.new(0.5, -20, 1, -9)
+        bar.BackgroundColor3 = Theme.Off
+        bar.BorderSizePixel = 0
+        bar.Parent = btn
+        Instance.new("UICorner", bar).CornerRadius = UDim.new(1, 0)
+
+        btn.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                M.dragMoved = false
+                drag = {
+                    sx = input.Position.X, sy = input.Position.Y,
+                    px = holder.AbsolutePosition.X + holder.AbsoluteSize.X / 2,
+                    py = holder.AbsolutePosition.Y + holder.AbsoluteSize.Y,
+                }
+            end
+        end)
+        btn.MouseButton1Click:Connect(function()
+            if M.dragMoved then M.dragMoved = false return end
+            task.spawn(function()
+                local ok, err = pcall(function()
+                    if def.action then M.runAction(def.action) else def.click() end
+                end)
+                if not ok then log(def.text:gsub("\n", " ") .. " error: " .. tostring(err)) end
+            end)
+        end)
+        def.btn, def.label, def.bar = btn, label, bar
+    end
+
+    function M.setBarVisible(v)
+        State.MM2.Bar = v
+        sg.Enabled = v
+    end
+
+    task.spawn(function()
+        while Alive do
+            task.wait(0.2)
+            for _, def in ipairs(TILES) do
+                local gated = def.action ~= nil and not M.actionReady(def.action)
+                local on = def.on ~= nil and def.on() == true
+                def.label.Text = def.dyn and def.dyn() or def.text
+                def.label.TextColor3 = gated and Theme.TextMuted or (on and Theme.Text or Theme.TextDim)
+                def.bar.BackgroundColor3 = gated and Color3.fromRGB(150, 50, 50) or (on and Theme.Accent or Theme.Off)
+                local iconColor = gated and Theme.AccentDim or Theme.Accent
+                for _, f in ipairs(def.fills) do f.BackgroundColor3 = iconColor end
+                for _, st in ipairs(def.strokes) do st.Color = iconColor end
+            end
+        end
+    end)
+
+    function M.shutdown()
+        pcall(M.setAim, false)
+        pcall(M.setXRay, false)
+        pcall(M.stopAddedFeatures)
+        for kind in pairs(OBJ) do pcall(M.setObjEsp, kind, false) end
+        pcall(function() sg:Destroy() end)
+    end
+    task.delay(1, M.xraySweep) -- clears an X-Ray left by an older copy
+    log("action bar ready")
+end
+end
+
 local function setPage(name)
     if currentPage == name then return end
     for id, page in pairs(pages) do
@@ -3794,6 +5215,7 @@ local function createNavButton(name, order, icon)
     btn.AutoButtonColor = false
     btn.BorderSizePixel = 0
     btn.LayoutOrder = order
+    btn.Visible = not (hideShindoPages and ShindoOnlyPages[name])
     btn.Parent = navContainer
     Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 7)
     local textPad = Instance.new("UIPadding", btn)
@@ -3907,10 +5329,10 @@ local function createCard(parent, title, order)
     return card, body
 end
 
-local function createToggle(parent, label, order, getState, setState, gated)
+local function createToggle(parent, label, order, getState, setState, gated, desc)
     local row = Instance.new("TextButton")
     row.Name = label
-    row.Size = UDim2.new(1, 0, 0, 36)
+    row.Size = UDim2.new(1, 0, 0, desc and 52 or 36)
     row.BackgroundColor3 = Theme.Surface
     row.BackgroundTransparency = 0.15
     row.Text = ""
@@ -3937,6 +5359,21 @@ local function createToggle(parent, label, order, getState, setState, gated)
     nameLabel.TextXAlignment = Enum.TextXAlignment.Left
     nameLabel.TextWrapped = true
     nameLabel.Parent = row
+    if desc then
+        nameLabel.Size = UDim2.new(1, -80, 0, 20)
+        nameLabel.Position = UDim2.fromOffset(12, 7)
+        local descLabel = Instance.new("TextLabel")
+        descLabel.Size = UDim2.new(1, -80, 0, 18)
+        descLabel.Position = UDim2.fromOffset(12, 27)
+        descLabel.BackgroundTransparency = 1
+        descLabel.Text = desc
+        descLabel.TextColor3 = Theme.TextDim
+        descLabel.Font = Enum.Font.Gotham
+        descLabel.TextSize = 10
+        descLabel.TextXAlignment = Enum.TextXAlignment.Left
+        descLabel.TextWrapped = true
+        descLabel.Parent = row
+    end
 
     local status = Instance.new("TextLabel")
     status.Name = "Status"
@@ -4131,27 +5568,40 @@ end
 createNavButton("Home", 1, "⌂")
 local homePage = createPage("Home")
 
+-- Home is built per game: the Hub card is shared, the status card depends on Config.Game ("shindo" and "unknown" get the Shindo rows, same rule as the sidebar pages; "mm2" gets its own; any other forced key gets the Hub card only).
 do
     local card, body = createCard(homePage, "Eggzy Hub", 1)
     local versionRight = createInfoRow(body, "Version", string.format("%d.%03d", Config.Version.Tweaks // 100, Config.Version.Tweaks), 0)
     versionRight.TextColor3 = Theme.Accent
     local statusRight = createInfoRow(body, "Status", "Active", 1)
     statusRight.TextColor3 = Theme.Success
+    local gameNames = { shindo = "Shindo Life", mm2 = "Murder Mystery 2" }
+    local gameRight = createInfoRow(body, "Game", gameNames[Config.Game] or "Unknown", 2)
+    gameRight.TextColor3 = Theme.Accent
 
+    local rows, order = {}, 0
     local card2, body2 = createCard(homePage, "Quick Status", 2)
-    createInfoRow(body2, "Auto Quest", "OFF", 1)
-    createInfoRow(body2, "Scroll Stealer", "OFF", 2)
-    createInfoRow(body2, "Instant Kill", "OFF", 3)
-    createInfoRow(body2, "Flight", "OFF", 4)
-    createInfoRow(body2, "Mentor", "OFF", 5)
-    createInfoRow(body2, "Village", "Unknown", 6)
-    createInfoRow(body2, "Y Pos", "—", 7)
-    createInfoRow(body2, "Mentor Step", "—", 8) -- the mentor's live detail (mentor name, training number, phase) that the Mentor row used to show
+    local function addRow(label)
+        order += 1
+        rows[label] = createInfoRow(body2, label, "—", order)
+    end
+    local function setRow(label, value, good)
+        local row = rows[label]
+        if not row then return end
+        if type(value) == "boolean" then
+            row.Text = value and "ON" or "OFF"
+            row.TextColor3 = value and Theme.Success or Theme.TextDim
+        else
+            row.Text = tostring(value)
+            row.TextColor3 = good or Theme.Accent
+        end
+    end
 
-    task.spawn(function()
-        while Alive and task.wait(1.0) do
-            local root = select(1, getRoot())
-            local yText = root and string.format("%.0f", root.Position.Y) or "—"
+    local refresh
+    if Config.Game == "shindo" or Config.Game == "unknown" then
+        addRow("Auto Quest"); addRow("Scroll Stealer"); addRow("Flight"); addRow("Mentor")
+        addRow("Village"); addRow("Y Pos"); addRow("Mentor Step")
+        refresh = function(root)
             local mentorText = MentorInfo.phase
             if MentorInfo.name and State.Mentor then
                 mentorText = MentorInfo.name .. " | " .. MentorInfo.phase
@@ -4159,50 +5609,55 @@ do
             if State.Mentor then
                 mentorText = (Config.Mentor.Mission >= 6 and "T5/5 done " or string.format("T%d/5 ", Config.Mentor.Mission)) .. mentorText
             end
-            local map = {
-                ["Auto Quest"] = State.AutoQuest,
-                ["Scroll Stealer"] = State.Scrolls,
-                ["Instant Kill"] = State.Kill,
-                ["Flight"] = State.Fly,
-                ["Village"] = CurrentVillage,
-                ["Y Pos"] = yText,
-                ["Mentor"] = State.Mentor == true,
-                ["Mentor Step"] = State.Mentor and mentorText or "—",
-            }
-            for _, child in ipairs(body2:GetChildren()) do
-                if child:IsA("Frame") then
-                    local left = child:FindFirstChild("Label")
-                    local val = child:FindFirstChild("Value")
-                    if left and val then
-                        if map[left.Text] ~= nil then
-                            local stateVal = map[left.Text]
-                            if type(stateVal) == "boolean" then
-                                val.Text = stateVal and "ON" or "OFF"
-                                val.TextColor3 = stateVal and Theme.Success or Theme.TextDim
-                            else
-                                val.Text = tostring(stateVal)
-                                val.TextColor3 = Theme.Accent
-                            end
-                        end
-                    end
-                end
-            end
+            setRow("Auto Quest", State.AutoQuest)
+            setRow("Scroll Stealer", State.Scrolls)
+            setRow("Flight", State.Fly)
+            setRow("Mentor", State.Mentor == true)
+            setRow("Village", CurrentVillage)
+            setRow("Y Pos", root and string.format("%.0f", root.Position.Y) or "—")
+            setRow("Mentor Step", State.Mentor and mentorText or "—")
         end
-    end)
+    elseif Config.Game == "mm2" then
+        addRow("Your Role"); addRow("Players"); addRow("Alive In Round"); addRow("Murderer"); addRow("Sheriff")
+        addRow("ESP Players"); addRow("Flight"); addRow("Y Pos")
+        refresh = function(root)
+            local mine = MM2Roles.byName[LocalPlayer.Name]
+            local total, alive, murderer, sheriff = 0, 0, nil, nil
+            for name, info in pairs(MM2Roles.byName) do
+                total += 1
+                if not info.Dead then alive += 1 end
+                local tag = info.Dead and (name .. " (dead)") or name
+                if info.Role == "Murderer" then murderer = tag end
+                if info.Role == "Sheriff" then sheriff = tag end
+            end
+            local roleColor = mine and (Config.MM2.RoleColors[mine.Role] or Config.MM2.OtherColor) or nil
+            setRow("Your Role", mine and (mine.Role .. (mine.Dead and " (dead)" or "")) or "none yet", roleColor)
+            setRow("Players", #Players:GetPlayers())
+            setRow("Alive In Round", total > 0 and (alive .. " / " .. total) or "no round data")
+            setRow("Murderer", murderer or "unknown", murderer and Config.MM2.RoleColors.Murderer or nil)
+            setRow("Sheriff", sheriff or "unknown", sheriff and Config.MM2.RoleColors.Sheriff or nil)
+            setRow("ESP Players", State.ESP.Players == true)
+            setRow("Flight", State.Fly)
+            setRow("Y Pos", root and string.format("%.0f", root.Position.Y) or "—")
+        end
+    end
+
+    if refresh then
+        task.spawn(function()
+            while Alive and task.wait(1.0) do
+                pcall(refresh, select(1, getRoot()))
+            end
+        end)
+    else
+        card2:Destroy()
+    end
 end
 
 createNavButton("Player", 2, "◈")
 local playerPage = createPage("Player")
 
 do
-    local card, body = createCard(playerPage, "Combat", 0)
-    createToggle(body, "Instant Kill", 1, function() return State.Kill end, function(v)
-        State.Kill = v
-    end)
-end
-
-do
-    local card, body = createCard(playerPage, "Movement", 1)
+    local card, body = createCard(playerPage, "Movement", 2)
     createToggle(body, "Flight", 1, function() return State.Fly end, function(v)
         State.Fly = v
         if v then startFly() else stopFly() end
@@ -4224,8 +5679,16 @@ do
     end)
 end
 
+-- Instant Kill (loop above, Config.Kill): shown in every game except MM2, where it has no use and stays off the GUI.
+if Config.Game ~= "mm2" then
+    local card, body = createCard(playerPage, "Combat", 1)
+    createToggle(body, "Instant Kill", 1, function() return State.Kill end, function(v)
+        State.Kill = v
+    end, nil, "Kills bosses you have done damage to")
+end
+
 do
-    local card, body = createCard(playerPage, "Coordinates", 2)
+    local card, body = createCard(playerPage, "Coordinates", 3)
     local posValue = createInfoRow(body, "Position (X, Y, Z)", "—", 1)
     posValue.TextColor3 = Theme.Accent
 
@@ -4261,22 +5724,11 @@ do
     end)
 end
 
-createNavButton("Auto", 4, "↻")
+createNavButton("Auto", 6, "↻")
 local autoPage = createPage("Auto")
 
 -- ===================== FULLBRIGHT =====================
 -- Fullbright: the originals (Lighting values, effect Enabled flags) are saved once when it turns on and put back when it turns off or on unload.
--- Blind detection, from your WrenchBlindWatch log of one Octopop blind: a ScreenGui named "inksplash" (with a LocalScript "inkeffect" and an
--- ImageLabel) appears in PlayerGui when the blind starts and is removed about 6 seconds later. Config.Blind.Detect is true while it exists.
--- Note: it is a GUI image overlay, so fullbright raises the lighting but does not remove the overlay itself.
-Config.Blind = {
-    GuiName = "inksplash",
-    Detect = function()
-        local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-        local ink = pg and pg:FindFirstChild(Config.Blind.GuiName)
-        return ink ~= nil and ink:IsA("ScreenGui") and ink.Enabled
-    end,
-}
 -- Same recipe as the fullbright script you sent (it did not flicker): Ambient white, Brightness 1, FogEnd huge, the Bloom / Blur /
 -- ColorCorrection / SunRays effects in Lighting turned off, and a PointLight on your HumanoidRootPart (Brightness 1, Range 60).
 -- ClockTime, GlobalShadows, OutdoorAmbient and ExposureCompensation are left alone: the game animates them, which is what made mine flicker.
@@ -4287,7 +5739,6 @@ Config.Fullbright = {
     EffectScan = 0.25, -- seconds between passes that switch off effects the game adds later
 }
 State.Fullbright = false
-State.BlindFB = false
 
 for key, value in pairs(Config.Fullbright.Lighting) do
     track(Lighting:GetPropertyChangedSignal(key):Connect(function()
@@ -4368,38 +5819,252 @@ function T3.fbRestore()
     end
 end
 
-function T3.blinded()
-    local detect = Config.Blind.Detect
-    if type(detect) ~= "function" then return false end
-    local okD, result = pcall(detect)
-    return okD and result == true
-end
-
 -- every frame, at the last render priority (after the game's own RenderStepped code), so the frame that is drawn already has our values
-T3.blindWas = false
 pcall(function() RunService:UnbindFromRenderStep("EggzyFullbright") end)
 RunService:BindToRenderStep("EggzyFullbright", Enum.RenderPriority.Last.Value, function()
-    local blind = T3.blinded()
-    if blind ~= T3.blindWas then
-        T3.blindWas = blind
-        print("[EggzyBlind] inksplash " .. (blind and "appeared" or "gone") .. " | when-blinded toggle is " .. (State.BlindFB and "ON" or "OFF"))
-    end
-    if State.Fullbright or (State.BlindFB and blind) then
+    if State.Fullbright then
         T3.fbApply()
     else
         T3.fbRestore()
     end
 end)
 
--- Fullbright toggles live on the Player page (card order 3); they are created here because they need Config.Blind and T3.fb* defined above.
+-- Fullbright toggle lives on the Player page (card order 3).
 do
-    local card, body = createCard(playerPage, "Lighting", 3)
+    local card, body = createCard(playerPage, "Lighting", 4)
     createToggle(body, "Fullbright", 1, function() return State.Fullbright end, function(v)
         State.Fullbright = v
     end)
-    createToggle(body, "Fullbright when blinded", 2, function() return State.BlindFB end, function(v)
-        State.BlindFB = v
-    end, function() return type(Config.Blind.Detect) ~= "function" end)
+end
+
+if Config.Game == "mm2" then
+    local card, body = createCard(playerPage, "MM2 Tools", 5)
+    createToggle(body, "Action Bar", 1, function() return State.MM2.Bar end, function(v) T3.mm2.setBarVisible(v) end)
+    createToggle(body, "Anti Fling", 2, function() return State.MM2.AntiFling end, function(v) State.MM2.AntiFling = v end, nil, "Other players cannot fling you.")
+
+    -- MM2 gets two tabs of its own: Combat (aim, knife, fling, teleport) and Farm (gun pickup, coins, what happens when the bag is full)
+    createNavButton("Combat", 3, "◆")
+    local combatPage = createPage("Combat")
+    createNavButton("Farm", 4, "◉")
+    local farmPage = createPage("Farm")
+
+    -- a full-width button row (optional tint, optional live title)
+    local function actionRow(parent, order, title, desc, tint, onClick, titleFn)
+        local row = Instance.new("TextButton")
+        row.Name = title
+        row.Size = UDim2.new(1, 0, 0, 52)
+        row.BackgroundColor3 = tint or Theme.Surface
+        row.BackgroundTransparency = tint and 0.45 or 0.15
+        row.Text = ""
+        row.AutoButtonColor = false
+        row.BorderSizePixel = 0
+        row.LayoutOrder = order
+        row.Parent = parent
+        Instance.new("UICorner", row).CornerRadius = UDim.new(0, 7)
+        local stroke = Instance.new("UIStroke")
+        stroke.Color = Theme.BorderSoft
+        stroke.Thickness = 1
+        stroke.Transparency = 0.6
+        stroke.Parent = row
+        local nameLabel = Instance.new("TextLabel")
+        nameLabel.Size = UDim2.new(1, -24, 0, 20)
+        nameLabel.Position = UDim2.fromOffset(12, 7)
+        nameLabel.BackgroundTransparency = 1
+        nameLabel.Text = title
+        nameLabel.TextColor3 = Theme.Text
+        nameLabel.Font = Enum.Font.GothamMedium
+        nameLabel.TextSize = 12
+        nameLabel.TextXAlignment = Enum.TextXAlignment.Left
+        nameLabel.Parent = row
+        local descLabel = Instance.new("TextLabel")
+        descLabel.Size = UDim2.new(1, -24, 0, 18)
+        descLabel.Position = UDim2.fromOffset(12, 27)
+        descLabel.BackgroundTransparency = 1
+        descLabel.Text = desc
+        descLabel.TextColor3 = Theme.TextDim
+        descLabel.Font = Enum.Font.Gotham
+        descLabel.TextSize = 10
+        descLabel.TextXAlignment = Enum.TextXAlignment.Left
+        descLabel.Parent = row
+        row.MouseButton1Click:Connect(function() onClick() end)
+        if titleFn then
+            task.spawn(function()
+                while row.Parent and Alive do
+                    nameLabel.Text = titleFn()
+                    task.wait(0.4)
+                end
+            end)
+        end
+    end
+
+    -- a row that opens a list of the players in the server; the pick is kept as a name (nil = "--")
+    local function picker(parent, order, title, desc, getName, setName)
+        local holder = Instance.new("Frame")
+        holder.Size = UDim2.new(1, 0, 0, 0)
+        holder.AutomaticSize = Enum.AutomaticSize.Y
+        holder.BackgroundTransparency = 1
+        holder.LayoutOrder = order
+        holder.Parent = parent
+        local holderLayout = Instance.new("UIListLayout", holder)
+        holderLayout.Padding = UDim.new(0, 4)
+        holderLayout.SortOrder = Enum.SortOrder.LayoutOrder
+
+        local row = Instance.new("TextButton")
+        row.Size = UDim2.new(1, 0, 0, 52)
+        row.LayoutOrder = 1
+        row.BackgroundColor3 = Theme.Surface
+        row.BackgroundTransparency = 0.15
+        row.Text = ""
+        row.AutoButtonColor = false
+        row.BorderSizePixel = 0
+        row.Parent = holder
+        Instance.new("UICorner", row).CornerRadius = UDim.new(0, 7)
+        local nameLabel = Instance.new("TextLabel")
+        nameLabel.Size = UDim2.new(1, -150, 0, 20)
+        nameLabel.Position = UDim2.fromOffset(12, 7)
+        nameLabel.BackgroundTransparency = 1
+        nameLabel.Text = title
+        nameLabel.TextColor3 = Theme.Text
+        nameLabel.Font = Enum.Font.GothamMedium
+        nameLabel.TextSize = 12
+        nameLabel.TextXAlignment = Enum.TextXAlignment.Left
+        nameLabel.Parent = row
+        local descLabel = Instance.new("TextLabel")
+        descLabel.Size = UDim2.new(1, -150, 0, 18)
+        descLabel.Position = UDim2.fromOffset(12, 27)
+        descLabel.BackgroundTransparency = 1
+        descLabel.Text = desc
+        descLabel.TextColor3 = Theme.TextDim
+        descLabel.Font = Enum.Font.Gotham
+        descLabel.TextSize = 10
+        descLabel.TextXAlignment = Enum.TextXAlignment.Left
+        descLabel.Parent = row
+        local valueLabel = Instance.new("TextLabel")
+        valueLabel.Size = UDim2.fromOffset(120, 24)
+        valueLabel.Position = UDim2.new(1, -132, 0.5, -12)
+        valueLabel.BackgroundColor3 = Theme.Off
+        valueLabel.Text = "--"
+        valueLabel.TextColor3 = Theme.Accent
+        valueLabel.Font = Enum.Font.GothamMedium
+        valueLabel.TextSize = 11
+        valueLabel.TextTruncate = Enum.TextTruncate.AtEnd
+        valueLabel.BorderSizePixel = 0
+        valueLabel.Parent = row
+        Instance.new("UICorner", valueLabel).CornerRadius = UDim.new(0, 5)
+
+        local list = Instance.new("Frame")
+        list.Size = UDim2.new(1, 0, 0, 0)
+        list.AutomaticSize = Enum.AutomaticSize.Y
+        list.BackgroundTransparency = 1
+        list.LayoutOrder = 2
+        list.Visible = false
+        list.Parent = holder
+        local listLayout = Instance.new("UIListLayout", list)
+        listLayout.Padding = UDim.new(0, 3)
+        listLayout.SortOrder = Enum.SortOrder.LayoutOrder
+
+        local function refreshLabel()
+            valueLabel.Text = getName() or "--"
+        end
+        local function rebuild()
+            for _, c in ipairs(list:GetChildren()) do
+                if c:IsA("TextButton") then c:Destroy() end
+            end
+            local names = {}
+            for _, p in ipairs(Players:GetPlayers()) do
+                if p ~= LocalPlayer then names[#names + 1] = p.Name end
+            end
+            table.sort(names, function(a, b) return a:lower() < b:lower() end)
+            table.insert(names, 1, "--")
+            for i, n in ipairs(names) do
+                local b = Instance.new("TextButton")
+                b.Size = UDim2.new(1, 0, 0, 28)
+                b.LayoutOrder = i
+                b.BackgroundColor3 = Theme.Surface
+                b.BackgroundTransparency = 0.25
+                b.Text = n
+                b.TextColor3 = Theme.Text
+                b.Font = Enum.Font.Gotham
+                b.TextSize = 12
+                b.BorderSizePixel = 0
+                b.Parent = list
+                Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+                b.MouseButton1Click:Connect(function()
+                    setName(i > 1 and n or nil)
+                    list.Visible = false
+                    refreshLabel()
+                end)
+            end
+        end
+        row.MouseButton1Click:Connect(function()
+            list.Visible = not list.Visible
+            if list.Visible then rebuild() end
+        end)
+        task.spawn(function()
+            while row.Parent and Alive do
+                refreshLabel()
+                task.wait(0.5)
+            end
+        end)
+    end
+
+    do
+        local c1, b1 = createCard(combatPage, "Aim", 1)
+        createToggle(b1, "Aimbot", 1, function() return State.MM2.Aim end, function(v)
+            T3.mm2.setAim(v)
+            if v then T3.mm2.setSilentAim(true) end -- the aimbot turns Silent Aim on too
+        end, nil, "Camera locks on the murderer (or anyone, if you are the murderer).")
+        createToggle(b1, "Wall Check", 2, function() return State.MM2.WallCheck end, function(v) State.MM2.WallCheck = v end, nil, "Only act on targets you can see: aim, trigger, buttons.")
+    end
+
+    do
+        local c2, b2 = createCard(combatPage, "Sheriff (you have the gun)", 2)
+        createToggle(b2, "Silent Aim", 1, function() return State.MM2.SilentAim end, function(v) T3.mm2.setSilentAim(v) end, nil, "Bends your shots to the murderer when you click.")
+        createToggle(b2, "Triggerbot", 2, function() return State.MM2.Trigger end, function(v) State.MM2.Trigger = v end, nil, "Fires by itself when the murderer crosses your crosshair.")
+        createToggle(b2, "Auto Grab Gun", 3, function() return State.MM2.AutoGrab end, function(v) T3.mm2.setAutoGrab(v) end, nil, "Picks up the dropped gun for you.")
+    end
+
+    do
+        local c3, b3 = createCard(combatPage, "Murderer (you have the knife)", 3)
+        createToggle(b3, "Silent Throw", 1, function() return State.MM2.SilentThrow end, function(v) State.MM2.SilentThrow = v end, nil, "Right click throws the knife at the nearest player.")
+        picker(b3, 2, "Target", "Pick who to stab, then use the button below.", function() return State.MM2.StabTarget end, function(n) State.MM2.StabTarget = n end)
+        actionRow(b3, 3, "Kill Target", "Instantly stabs the player picked above.", nil, function() T3.mm2.killTarget() end)
+    end
+
+    do
+        local c4, b4 = createCard(combatPage, "Fling", 4)
+        actionRow(b4, 1, "Fling Murderer", "Yeet whoever has the knife", Color3.fromRGB(190, 70, 70), function() T3.mm2.flingRole("Murderer") end)
+        actionRow(b4, 2, "Fling Sheriff", "Yeet whoever has the gun", Color3.fromRGB(70, 110, 190), function() T3.mm2.flingRole("Sheriff") end)
+        actionRow(b4, 3, "Fling All", "Yeet everyone in the server, one after another. Press again to stop", Color3.fromRGB(200, 130, 50),
+            function() T3.mm2.toggleFlingAll() end, function() return State.MM2.FlingAll and "Fling All (running)" or "Fling All" end)
+    end
+
+    do
+        local c5, b5 = createCard(combatPage, "Teleport", 5)
+        actionRow(b5, 1, "Teleport to Murderer", "Instantly go to whoever has the knife", nil, function() T3.mm2.tpToRole("Murderer") end)
+        actionRow(b5, 2, "Teleport to Sheriff", "Instantly go to whoever has the gun", nil, function() T3.mm2.tpToRole("Sheriff") end)
+    end
+
+    do
+        local c6, b6 = createCard(combatPage, "Target Player", 6)
+        picker(b6, 1, "Target", "Pick a player for the buttons below", function() return State.MM2.PlayerTarget end, function(n) State.MM2.PlayerTarget = n end)
+        actionRow(b6, 2, "Fling Player", "Fling whoever you picked above", nil, function() T3.mm2.flingPicked() end)
+        actionRow(b6, 3, "Teleport", "Teleport to the selected player", nil, function() T3.mm2.tpToPicked() end)
+        createToggle(b6, "Spam Fling", 4, function() return State.MM2.SpamFling end, function(v) T3.mm2.setSpamFling(v) end, nil, "Keeps flinging the picked player until you turn it off.")
+    end
+
+    do
+        local c7, b7 = createCard(farmPage, "Collect", 1)
+        createToggle(b7, "Coin Autofarm", 2, function() return State.MM2.CoinFarm end, function(v) T3.mm2.setCoinFarm(v) end, nil, "Walks you around picking up coins. Needs the coin name.")
+        createValueRow(b7, "Farm Speed (studs/s)", function() return Config.MM2.Coins.Speed end, function(v) Config.MM2.Coins.Speed = v end, 3, 5, 100, 2)
+    end
+
+    do
+        local c8, b8 = createCard(farmPage, "When Done", 2)
+        createToggle(b8, "Auto-Reset When Bag Full", 1, function() return State.MM2.BagReset end, function(v) T3.mm2.setBagAction("BagReset", v, false) end, nil, "Resets you once your candy bag is full.")
+        createToggle(b8, "Kill All When Bag Full", 2, function() return State.MM2.KillAllOnFull end, function(v) T3.mm2.setBagAction("KillAllOnFull", v, false) end, nil, "Murderer only: stabs everyone once your bag fills up.")
+        createToggle(b8, "Fling Murderer When Done", 3, function() return State.MM2.FlingWhenDone end, function(v) T3.mm2.setBagAction("FlingWhenDone", v, true) end, nil, "Yeets the murderer once your bag is full or the coins run out.")
+    end
 end
 
 -- Is this boss's mission really present in the current map? Strict: the mission folder must exist here and hold the giver remote.
@@ -6319,7 +7984,7 @@ do
     renderAll()
 end
 
-createNavButton("Scrolls", 5, "◇")
+createNavButton("Scrolls", 7, "◇")
 local scrollsPage = createPage("Scrolls")
 
 do
@@ -6329,7 +7994,7 @@ do
     end)
 end
 
-createNavButton("ESP", 3, "◎")
+createNavButton("ESP", 5, "◎")
 local espPage = createPage("ESP")
 
 do
@@ -6337,18 +8002,30 @@ do
     createToggle(body, "ESP Players", 1, function() return State.ESP.Players end, function(v)
         State.ESP.Players = v
     end)
-    createToggle(body, "Boss Spawn Scrolls", 2, function() return State.ESP.ScrollESP end, function(v)
-        State.ESP.ScrollESP = v
-    end)
-    createToggle(body, "Boss Dropped Scrolls", 3, function() return State.ESP.BossDropESP end, function(v)
-        State.ESP.BossDropESP = v
-    end)
-    createToggle(body, "ESP Boss NPCs", 4, function() return State.ESP.BossNPCESP end, function(v)
-        State.ESP.BossNPCESP = v
-    end)
+    if Config.Game == "mm2" then
+        createToggle(body, "Dropped Gun ESP", 2, function() return State.ESP.GunDropESP end, function(v)
+            T3.mm2.setObjEsp("Gun", v)
+        end, nil, "Shows the gun on the floor after the sheriff dies.")
+        createToggle(body, "Trap ESP", 3, function() return State.ESP.TrapESP end, function(v)
+            T3.mm2.setObjEsp("Trap", v)
+        end, nil, "Shows traps other players hid around the map.")
+        createToggle(body, "Free X-Ray", 4, function() return State.MM2.XRay end, function(v) T3.mm2.setXRay(v) end, nil, "Makes big map parts see-through on your screen only.")
+    end
+    -- the scroll and boss toggles only mean something in Shindo Life, so MM2 (and any other known game) gets just ESP Players
+    if not hideShindoPages then
+        createToggle(body, "Boss Spawn Scrolls", 2, function() return State.ESP.ScrollESP end, function(v)
+            State.ESP.ScrollESP = v
+        end)
+        createToggle(body, "Boss Dropped Scrolls", 3, function() return State.ESP.BossDropESP end, function(v)
+            State.ESP.BossDropESP = v
+        end)
+        createToggle(body, "ESP Boss NPCs", 4, function() return State.ESP.BossNPCESP end, function(v)
+            State.ESP.BossNPCESP = v
+        end)
+    end
 end
 
-createNavButton("Misc", 7, "✦")
+createNavButton("Misc", 9, "✦")
 local miscPage = createPage("Misc")
 
 -- Teleport to Player: one row per other player in the server (kept live on join/leave); clicking a row moves you next to that player's root part.
@@ -6541,7 +8218,7 @@ end
 -- game loads your saved player data again. Before the teleport it sends LocalPlayer.startevent:FireServer("band", "\128"), copied from the working DogeHub V2 reset
 -- (Config.Spinner.BandRemote / BandArgs / BandWait); without it the game saves the spent spins on leave and the reset gives nothing back.
 -- UNVERIFIED on this build: that the band call is what makes the spins come back (the after-reset line on the Spinner card reports RESTORED or NOT restored).
-createNavButton("Spinner", 6, "◐")
+createNavButton("Spinner", 8, "◐")
 local spinnerPage = createPage("Spinner")
 
 Config.Spinner = {
@@ -7912,7 +9589,7 @@ closeBtn.ZIndex = 5
 closeBtn.Parent = topBar
 Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 5)
 
-closeBtn.MouseButton1Click:Connect(function()
+T3.unloadHub = function()
     Alive = false
     State.Mentor = false
     pcall(T3.stopCollector)
@@ -7924,11 +9601,13 @@ closeBtn.MouseButton1Click:Connect(function()
     pcall(function() if T3.spinOffGui then T3.spinOffGui:Destroy() end end)
     pcall(function() RunService:UnbindFromRenderStep("EggzyFullbright") end)
     pcall(T3.fbRestore)
+    pcall(function() if T3.mm2 and T3.mm2.shutdown then T3.mm2.shutdown() end end)
     pcall(stopFaceLock)
     pcall(T3.stopAim)
     stopFly()
     forceReleaseInputs()
     pcall(function() getgenv().EggzyPanic = nil end)
+    pcall(function() if getgenv().EggzyHubUnload == T3.unloadHub then getgenv().EggzyHubUnload = nil end end)
     pcall(function() ESP_Folder:Destroy() end)
     pcall(function() DropESP_Folder:Destroy() end)
     for _, conn in ipairs(connections) do
@@ -7945,7 +9624,9 @@ closeBtn.MouseButton1Click:Connect(function()
         gui:Destroy()
     end)
     print("[EggzyHub] Unloaded completely.")
-end)
+end
+closeBtn.MouseButton1Click:Connect(T3.unloadHub)
+pcall(function() getgenv().EggzyHubUnload = T3.unloadHub end)
 
 -- ===================== RELL COINS FARM =====================
 -- Toggle on the Misc page, under Teleport to Player. One round = go into a private open-world server, join a village, become kage, then wait until your Rell Coins amount goes up; when it does,
