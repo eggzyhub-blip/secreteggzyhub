@@ -94,10 +94,18 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.289-fling-all-once",
+    BuildNote = "v1.7.290-exec-webhook",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 289 },
+    Version = { Tweaks = 290 },
+    -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
+    -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
+    -- Anyone who can read this file can read these URLs, so treat them as public.
+    Webhooks = {
+        Exec = "https://discord.com/api/webhooks/1578633508551659666/bg0TDJ0LYCsvv9-FuLd3sIpORMO9A7kcdHqrL5N05Kp5oR1VCdgFmqUXpI4jSRGxvvwQ",
+        Events = "",
+        Errors = "",
+    },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -9931,6 +9939,68 @@ do
             lbl.Text = "status: " .. tostring(Config.RellFarm.Status)
             task.wait(0.5)
         end
+    end)
+end
+
+-- ----- Owner webhooks: post to a named channel from Config.Webhooks; the first use is the execution notice -----
+do
+    local HttpService = game:GetService("HttpService")
+    local prefixes = { "https://discord.com/api/webhooks/", "https://discordapp.com/api/webhooks/", "https://ptb.discord.com/api/webhooks/", "https://canary.discord.com/api/webhooks/" }
+
+    -- returns true, or false plus a reason (the URL itself is never printed)
+    function T3.hookSend(channel, payload)
+        local url = tostring(Config.Webhooks[channel] or ""):gsub("%s", "")
+        if url == "" then return false, "channel " .. tostring(channel) .. " has no URL" end
+        local low, okUrl = url:lower(), false
+        for _, pre in ipairs(prefixes) do
+            if low:sub(1, #pre) == pre then okUrl = true end
+        end
+        if not okUrl then return false, "not a Discord webhook URL" end
+        local req = request or http_request or (syn and syn.request) or (http and http.request)
+        if not req then return false, "this executor has no request function" end
+        payload.allowed_mentions = { parse = {} }
+        local okEnc, body = pcall(function() return HttpService:JSONEncode(payload) end)
+        if not okEnc then return false, "could not encode the message" end
+        local ok, res = pcall(req, { Url = url, Method = "POST", Headers = { ["Content-Type"] = "application/json" }, Body = body })
+        if not ok then return false, "request failed: " .. tostring(res) end
+        local code = type(res) == "table" and tonumber(res.StatusCode) or nil
+        if code and code >= 200 and code < 300 then return true end
+        return false, "Discord answered " .. tostring(code or "nothing readable")
+    end
+
+    -- executor name from the executor itself; "unknown" when it does not say
+    function T3.executorName()
+        local fn = identifyexecutor or getexecutorname
+        if type(fn) ~= "function" then return "unknown (no identifyexecutor)" end
+        local ok, name, version = pcall(fn)
+        if not ok or name == nil then return "unknown" end
+        return tostring(name) .. ((version ~= nil and tostring(version) ~= "") and (" " .. tostring(version)) or "")
+    end
+
+    task.spawn(function()
+        -- auto-reload runs after a teleport are not a new execution, so they do not post (same flags the invite popup checks)
+        local genv = {}
+        pcall(function() genv = getgenv() end)
+        local jobId = tostring(game.JobId)
+        if genv.EggzyPayloadJob == jobId or genv.EggzyCollectorJob == jobId or genv.EggzySpinPayloadJob == jobId or genv.EggzyRellFarmResume ~= nil then
+            print("[EggzyWebhook] skipped: auto-reload run")
+            return
+        end
+        local now = os.time()
+        local ok, why = T3.hookSend("Exec", {
+            embeds = { {
+                title = "Eggzy Hub executed",
+                color = 0xE8A100,
+                fields = {
+                    { name = "Executor", value = T3.executorName(), inline = true },
+                    { name = "Username", value = LocalPlayer.Name, inline = true },
+                    { name = "Display name", value = LocalPlayer.DisplayName, inline = true },
+                    { name = "Executed at", value = string.format("<t:%d:F> (<t:%d:R>)\n%s UTC", now, now, os.date("!%Y-%m-%d %H:%M:%S", now)), inline = false },
+                },
+                timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ", now),
+            } },
+        })
+        print("[EggzyWebhook] exec notice: " .. (ok and "sent" or ("not sent, " .. tostring(why))))
     end)
 end
 
