@@ -36,10 +36,18 @@ if isfile and readfile and isfile(LOG_FILE) then
 end
 -- Routine startup and "all is fine" lines are kept out of the console (they still go to EggzyHub_log.txt). Problems, results and everything else still print.
 -- Set getgenv().EggzyVerbose = true before running to see everything again.
-local QUIET_LINES = {
-    "^%-%-%-%- EggzyHub started", "%[EggzyAntiAFK%] armed", "%[EggzyDiscord%] skipped", "%[EggzyMentor%] progress file",
+local QUIET = {
+  lines = {
+    "^%-%-%-%- EggzyHub started", "%[EggzyAntiAFK%]", "%[EggzyDiscord%] skipped", "%[EggzyMentor%] progress file",
     "%[EggzyHub%] game:", "%[EggzyHub%] Shindo%-only pages hidden", "%[EggzySpinner%] %a+ Spinner: idle", "%[EggzyHub%] Loaded successfully",
-    "%[EggzyCount%] ok,", "%[EggzyWebhook%] exec notice: sent",
+    "%[EggzyHub%] Unloaded completely", "%[EggzyHub%] this place is not in Config.Games",
+    "%[EggzyCount%] ok,", "%[EggzyWebhook%] exec notice: sent", "%[EggzyWebhook%] skipped: auto%-reload",
+    "%[EggzyKill%] root=", "%[EggzyKey%]",
+    "%[EggzyMM2%] listening for roles", "%[EggzyMM2%] action bar ready", "%[EggzyMM2%] roles received",
+  },
+  -- Mentor lines are step-by-step progress; they print only when they look like a problem.
+  unlessProblem = { "%[EggzyMentor%]" },
+  problemWords = { "error", "failed", "could not", "cannot", "can't", "unknown", "missing", "stuck", "timeout", "not found" },
 }
 local function print(...)
     local parts = {}
@@ -49,8 +57,20 @@ local function print(...)
     pcall(function() verbose = getgenv().EggzyVerbose == true end)
     local quiet = false
     if not verbose then
-        for _, pat in ipairs(QUIET_LINES) do
+        for _, pat in ipairs(QUIET.lines) do
             if text:find(pat) then quiet = true break end
+        end
+        if not quiet then
+            for _, pat in ipairs(QUIET.unlessProblem) do
+                if text:find(pat) then
+                    quiet = true
+                    local low = text:lower()
+                    for _, w in ipairs(QUIET.problemWords) do
+                        if low:find(w, 1, true) then quiet = false break end
+                    end
+                    break
+                end
+            end
         end
     end
     if not quiet then rawPrint(...) end
@@ -110,10 +130,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.297-quiet-console",
+    BuildNote = "v1.7.298-quieter-console",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 297 },
+    Version = { Tweaks = 298 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
