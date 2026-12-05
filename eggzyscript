@@ -94,10 +94,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.290-exec-webhook",
+    BuildNote = "v1.7.294-player-count",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 290 },
+    Version = { Tweaks = 294 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -105,6 +105,10 @@ local Config = {
         Exec = "https://discord.com/api/webhooks/1578633508551659666/bg0TDJ0LYCsvv9-FuLd3sIpORMO9A7kcdHqrL5N05Kp5oR1VCdgFmqUXpI4jSRGxvvwQ",
         Events = "",
         Errors = "",
+        -- Count: one message that is edited every 5 s with how many players are running the script right now.
+        Count = "https://discord.com/api/webhooks/1578636968311660554/-U-3Go2Z_QzxA22p27ABgpGHOlwyGaHjS4arXpSjhzxUx3pa94Tga8LVFolB8KnF-ADO",
+        -- UNSET until you create it: id of that one message. See the [EggzyCount] console line, or run once with getgenv().EggzyCountBootstrap = true.
+        CountMessageId = "",
     },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
@@ -9968,6 +9972,29 @@ do
         return false, "Discord answered " .. tostring(code or "nothing readable")
     end
 
+    -- US Eastern time from a UTC epoch: EDT (UTC-4) from the second Sunday of March 02:00 local to the first Sunday of November 02:00 local, otherwise EST (UTC-5).
+    -- Pure integer math (no os.time), so the executor's own timezone does not matter. Returns "YYYY-MM-DD hh:mm:ss AM EST|EDT".
+    function T3.easternStamp(utc)
+        local function daysFromCivil(y, m, d)
+            y = m <= 2 and y - 1 or y
+            local era = math.floor(y / 400)
+            local yoe = y - era * 400
+            local doy = math.floor((153 * (m + (m > 2 and -3 or 9)) + 2) / 5) + d - 1
+            local doe = yoe * 365 + math.floor(yoe / 4) - math.floor(yoe / 100) + doy
+            return era * 146097 + doe - 719468
+        end
+        local function nthSunday(y, m, n)
+            local weekdayOfFirst = (daysFromCivil(y, m, 1) + 4) % 7 -- 0 = Sunday (1970-01-01 was a Thursday)
+            return 1 + (7 - weekdayOfFirst) % 7 + (n - 1) * 7
+        end
+        local year = tonumber(os.date("!%Y", utc))
+        local dstStart = daysFromCivil(year, 3, nthSunday(year, 3, 2)) * 86400 + 7 * 3600  -- 02:00 EST = 07:00 UTC
+        local dstEnd = daysFromCivil(year, 11, nthSunday(year, 11, 1)) * 86400 + 6 * 3600  -- 02:00 EDT = 06:00 UTC
+        local isDst = utc >= dstStart and utc < dstEnd
+        local offset = isDst and -4 * 3600 or -5 * 3600
+        return os.date("!%Y-%m-%d %I:%M:%S %p", utc + offset) .. (isDst and " EDT" or " EST")
+    end
+
     -- executor name from the executor itself; "unknown" when it does not say
     function T3.executorName()
         local fn = identifyexecutor or getexecutorname
@@ -9986,6 +10013,17 @@ do
             print("[EggzyWebhook] skipped: auto-reload run")
             return
         end
+        -- the game's real name from Roblox (4 s at most); the hub's own detected game key is the fallback
+        local placeName
+        local done = false
+        task.spawn(function()
+            local okN, info = pcall(function() return game:GetService("MarketplaceService"):GetProductInfo(game.PlaceId) end)
+            if okN and type(info) == "table" and type(info.Name) == "string" then placeName = info.Name end
+            done = true
+        end)
+        local t0 = os.clock()
+        while not done and os.clock() - t0 < 4 do task.wait(0.05) end
+        local gameText = string.format("%s (PlaceId %s)", placeName or ("hub detected: " .. tostring(Config.Game)), tostring(game.PlaceId))
         local now = os.time()
         local ok, why = T3.hookSend("Exec", {
             embeds = { {
@@ -9995,12 +10033,114 @@ do
                     { name = "Executor", value = T3.executorName(), inline = true },
                     { name = "Username", value = LocalPlayer.Name, inline = true },
                     { name = "Display name", value = LocalPlayer.DisplayName, inline = true },
-                    { name = "Executed at", value = string.format("<t:%d:F> (<t:%d:R>)\n%s UTC", now, now, os.date("!%Y-%m-%d %H:%M:%S", now)), inline = false },
+                    { name = "Game", value = gameText, inline = false },
+                    { name = "Executed at", value = string.format("<t:%d:F> (<t:%d:R>)\n%s", now, now, T3.easternStamp(now)), inline = false },
                 },
                 timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ", now),
             } },
         })
         print("[EggzyWebhook] exec notice: " .. (ok and "sent" or ("not sent, " .. tostring(why))))
+    end)
+end
+
+-- ----- Live player count: every running copy edits ONE shared Discord message every ~5 s. Discord is the only shared place a webhook can reach, so the message itself stores who is online -----
+do
+    local HttpService = game:GetService("HttpService")
+    local STALE = 20      -- seconds without a refresh before a player counts as gone
+    local PERIOD = 5      -- seconds between refreshes (plus up to 1 s of random jitter so copies do not all hit Discord at once)
+    local prefixes = { "https://discord.com/api/webhooks/", "https://discordapp.com/api/webhooks/", "https://ptb.discord.com/api/webhooks/", "https://canary.discord.com/api/webhooks/" }
+
+    task.spawn(function()
+        local url = tostring(Config.Webhooks.Count or ""):gsub("%s", "")
+        local okUrl = false
+        for _, pre in ipairs(prefixes) do
+            if url:lower():sub(1, #pre) == pre then okUrl = true end
+        end
+        if not okUrl then print("[EggzyCount] off: Config.Webhooks.Count is empty or not a Discord webhook URL") return end
+        local req = request or http_request or (syn and syn.request) or (http and http.request)
+        if not req then print("[EggzyCount] off: this executor has no request function") return end
+
+        local function call(method, suffix, payload)
+            local args = { Url = url .. suffix, Method = method, Headers = { ["Content-Type"] = "application/json" } }
+            if payload then
+                local okEnc, body = pcall(function() return HttpService:JSONEncode(payload) end)
+                if not okEnc then return nil, nil, "could not encode" end
+                args.Body = body
+            end
+            local ok, res = pcall(req, args)
+            if not ok then return nil, nil, tostring(res) end
+            return type(res) == "table" and tonumber(res.StatusCode) or nil, type(res) == "table" and res.Body or nil, nil
+        end
+
+        local genv = {}
+        pcall(function() genv = getgenv() end)
+        local id = tostring(Config.Webhooks.CountMessageId or ""):gsub("%s", "")
+        if id == "" then
+            if genv.EggzyCountBootstrap ~= true then
+                print("[EggzyCount] off: Config.Webhooks.CountMessageId is empty. Run once with getgenv().EggzyCountBootstrap = true to create the message, then paste the id it prints into Config.Webhooks.CountMessageId")
+                return
+            end
+            local code, body, err = call("POST", "?wait=true", { content = "Eggzy Hub: starting the player count...", allowed_mentions = { parse = {} } })
+            local okDec, msg = pcall(function() return HttpService:JSONDecode(body or "") end)
+            if not (code and code >= 200 and code < 300 and okDec and type(msg) == "table" and msg.id) then
+                print("[EggzyCount] could not create the message: " .. tostring(err or code))
+                return
+            end
+            id = tostring(msg.id)
+            print("[EggzyCount] message created. Put this in Config.Webhooks.CountMessageId: " .. id)
+        end
+
+        local me, lastNote = tostring(LocalPlayer.UserId), nil
+        local function note(text)
+            if text ~= lastNote then lastNote = text print("[EggzyCount] " .. text) end
+        end
+        while Alive do
+            task.wait(PERIOD + math.random())
+            local now = os.time()
+            -- read who is online; a failed read skips this round, it never wipes the list
+            local code, body, err = call("GET", "/messages/" .. id)
+            local retryAfter
+            local presence = {}
+            if code == 200 then
+                local okDec, msg = pcall(function() return HttpService:JSONDecode(body or "") end)
+                local data = okDec and type(msg) == "table" and type(msg.content) == "string" and msg.content:match("`(%b{})`")
+                if data then
+                    local okData, t = pcall(function() return HttpService:JSONDecode(data) end)
+                    if okData and type(t) == "table" then presence = t end
+                end
+            elseif code == 429 then
+                local okDec, msg = pcall(function() return HttpService:JSONDecode(body or "") end)
+                retryAfter = okDec and type(msg) == "table" and tonumber(msg.retry_after) or 2
+            else
+                note("read failed: " .. tostring(err or code) .. (code == 404 and " (is CountMessageId right, and was it made by this webhook?)" or ""))
+            end
+            if code == 200 then
+                presence[me] = now
+                local live, count = {}, 0
+                for uid, seen in pairs(presence) do
+                    if type(seen) == "number" and now - seen <= STALE then live[uid] = seen count += 1 end
+                end
+                local okEnc, json = pcall(function() return HttpService:JSONEncode(live) end)
+                if okEnc then
+                    local content = string.format("**Players using Eggzy Hub: %d**\nUpdated <t:%d:T>\n`%s`", count, now, json)
+                    if #content > 1900 then note("too many players for one message (" .. count .. "), the list was not saved") else
+                        local pCode, pBody, pErr = call("PATCH", "/messages/" .. id, { content = content, allowed_mentions = { parse = {} } })
+                        if pCode and pCode >= 200 and pCode < 300 then
+                            note("ok, " .. count .. " player(s) online")
+                        elseif pCode == 429 then
+                            local okDec, msg = pcall(function() return HttpService:JSONDecode(pBody or "") end)
+                            retryAfter = okDec and type(msg) == "table" and tonumber(msg.retry_after) or 2
+                        else
+                            note("update failed: " .. tostring(pErr or pCode))
+                        end
+                    end
+                end
+            end
+            if retryAfter then
+                note("Discord rate limit, waiting " .. retryAfter .. " s")
+                task.wait(math.min(retryAfter, 30))
+            end
+        end
     end)
 end
 
