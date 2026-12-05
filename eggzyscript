@@ -94,10 +94,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.288-tool-decides-role",
+    BuildNote = "v1.7.289-fling-all-once",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 288 },
+    Version = { Tweaks = 289 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -4417,17 +4417,23 @@ do
             local token = newFling()
             State.MM2.FlingAll = true
             task.spawn(function()
-                while Alive and token == FL.token do
-                    local any = false
-                    for _, plr in ipairs(Players:GetPlayers()) do
-                        if not (Alive and token == FL.token) then break end
-                        if plr ~= LocalPlayer and M.targetFor(plr) then
-                            any = true
-                            flingOnce(plr, token)
-                            task.wait(0.15)
-                        end
+                -- one pass: everyone who is in the server right now gets flung once, then it stops by itself
+                local queue = {}
+                for _, plr in ipairs(Players:GetPlayers()) do
+                    if plr ~= LocalPlayer then queue[#queue + 1] = plr end
+                end
+                local flung = 0
+                for _, plr in ipairs(queue) do
+                    if not (Alive and token == FL.token) then break end
+                    if plr.Parent and M.targetFor(plr) then
+                        flingOnce(plr, token)
+                        flung += 1
+                        task.wait(0.15)
                     end
-                    if not any then task.wait(1) end
+                end
+                if token == FL.token then
+                    State.MM2.FlingAll = false
+                    log(string.format("Fling All: done, flung %d of %d players", flung, #queue))
                 end
             end)
         end
@@ -6035,7 +6041,7 @@ if Config.Game == "mm2" then
         local c4, b4 = createCard(combatPage, "Fling", 4)
         actionRow(b4, 1, "Fling Murderer", "Yeet whoever has the knife", Color3.fromRGB(190, 70, 70), function() T3.mm2.flingRole("Murderer") end)
         actionRow(b4, 2, "Fling Sheriff", "Yeet whoever has the gun", Color3.fromRGB(70, 110, 190), function() T3.mm2.flingRole("Sheriff") end)
-        actionRow(b4, 3, "Fling All", "Yeet everyone in the server, one after another. Press again to stop", Color3.fromRGB(200, 130, 50),
+        actionRow(b4, 3, "Fling All", "Flings every player once, one after another, then stops. Press again to cancel", Color3.fromRGB(200, 130, 50),
             function() T3.mm2.toggleFlingAll() end, function() return State.MM2.FlingAll and "Fling All (running)" or "Fling All" end)
     end
 
