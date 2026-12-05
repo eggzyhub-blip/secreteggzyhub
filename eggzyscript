@@ -34,11 +34,27 @@ if isfile and readfile and isfile(LOG_FILE) then
         while #logBuf > 300 do table.remove(logBuf, 1) end
     end
 end
+-- Routine startup and "all is fine" lines are kept out of the console (they still go to EggzyHub_log.txt). Problems, results and everything else still print.
+-- Set getgenv().EggzyVerbose = true before running to see everything again.
+local QUIET_LINES = {
+    "^%-%-%-%- EggzyHub started", "%[EggzyAntiAFK%] armed", "%[EggzyDiscord%] skipped", "%[EggzyMentor%] progress file",
+    "%[EggzyHub%] game:", "%[EggzyHub%] Shindo%-only pages hidden", "%[EggzySpinner%] %a+ Spinner: idle", "%[EggzyHub%] Loaded successfully",
+    "%[EggzyCount%] ok,", "%[EggzyWebhook%] exec notice: sent",
+}
 local function print(...)
-    rawPrint(...)
     local parts = {}
     for i = 1, select("#", ...) do parts[i] = tostring((select(i, ...))) end
-    logBuf[#logBuf + 1] = os.date("%X") .. " " .. table.concat(parts, " ")
+    local text = table.concat(parts, " ")
+    local verbose = false
+    pcall(function() verbose = getgenv().EggzyVerbose == true end)
+    local quiet = false
+    if not verbose then
+        for _, pat in ipairs(QUIET_LINES) do
+            if text:find(pat) then quiet = true break end
+        end
+    end
+    if not quiet then rawPrint(...) end
+    logBuf[#logBuf + 1] = os.date("%X") .. " " .. text
     while #logBuf > 400 do table.remove(logBuf, 1) end
     if writefile then pcall(writefile, LOG_FILE, table.concat(logBuf, "\n")) end
 end
@@ -94,10 +110,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.294-player-count",
+    BuildNote = "v1.7.297-quiet-console",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 294 },
+    Version = { Tweaks = 297 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -107,8 +123,8 @@ local Config = {
         Errors = "",
         -- Count: one message that is edited every 5 s with how many players are running the script right now.
         Count = "https://discord.com/api/webhooks/1578636968311660554/-U-3Go2Z_QzxA22p27ABgpGHOlwyGaHjS4arXpSjhzxUx3pa94Tga8LVFolB8KnF-ADO",
-        -- UNSET until you create it: id of that one message. See the [EggzyCount] console line, or run once with getgenv().EggzyCountBootstrap = true.
-        CountMessageId = "",
+        -- Empty: the first run creates the message, prints its id and saves it in EggzyHub_countid.txt. Paste that id here before you share the script, or every new user creates a message of their own.
+        CountMessageId = "1578639385841242113", -- the message your first run created (from your console log)
     },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
@@ -10072,22 +10088,29 @@ do
             return type(res) == "table" and tonumber(res.StatusCode) or nil, type(res) == "table" and res.Body or nil, nil
         end
 
-        local genv = {}
-        pcall(function() genv = getgenv() end)
+        -- message id: Config first, then the id saved by an earlier run, otherwise this run creates the message and saves its id
+        local ID_FILE = "EggzyHub_countid.txt"
+        local fromConfig = tostring(Config.Webhooks.CountMessageId or ""):gsub("%s", "") ~= ""
         local id = tostring(Config.Webhooks.CountMessageId or ""):gsub("%s", "")
-        if id == "" then
-            if genv.EggzyCountBootstrap ~= true then
-                print("[EggzyCount] off: Config.Webhooks.CountMessageId is empty. Run once with getgenv().EggzyCountBootstrap = true to create the message, then paste the id it prints into Config.Webhooks.CountMessageId")
-                return
-            end
+        if id == "" and isfile and readfile then
+            local okF, saved = pcall(function() return isfile(ID_FILE) and readfile(ID_FILE) or "" end)
+            if okF and type(saved) == "string" then id = saved:gsub("%s", "") end
+        end
+        local function createMessage()
             local code, body, err = call("POST", "?wait=true", { content = "Eggzy Hub: starting the player count...", allowed_mentions = { parse = {} } })
             local okDec, msg = pcall(function() return HttpService:JSONDecode(body or "") end)
             if not (code and code >= 200 and code < 300 and okDec and type(msg) == "table" and msg.id) then
                 print("[EggzyCount] could not create the message: " .. tostring(err or code))
-                return
+                return ""
             end
-            id = tostring(msg.id)
-            print("[EggzyCount] message created. Put this in Config.Webhooks.CountMessageId: " .. id)
+            local newId = tostring(msg.id)
+            if writefile then pcall(writefile, ID_FILE, newId) end
+            print("[EggzyCount] message created. Put this in Config.Webhooks.CountMessageId so every copy shares it: " .. newId)
+            return newId
+        end
+        if id == "" then
+            id = createMessage()
+            if id == "" then return end
         end
 
         local me, lastNote = tostring(LocalPlayer.UserId), nil
@@ -10103,16 +10126,29 @@ do
             local presence = {}
             if code == 200 then
                 local okDec, msg = pcall(function() return HttpService:JSONDecode(body or "") end)
-                local data = okDec and type(msg) == "table" and type(msg.content) == "string" and msg.content:match("`(%b{})`")
-                if data then
-                    local okData, t = pcall(function() return HttpService:JSONDecode(data) end)
-                    if okData and type(t) == "table" then presence = t end
+                local content = okDec and type(msg) == "table" and type(msg.content) == "string" and msg.content or ""
+                -- the list hides in a tiny masked link: [.](<https://discord.com/#userid:time,userid:time>)
+                local packed = content:match("%(<https://discord%.com/#([%d:,]*)>%)")
+                if packed then
+                    for uid, seen in packed:gmatch("(%d+):(%d+)") do presence[uid] = tonumber(seen) end
+                else
+                    -- the first message of an older version stored the list as JSON inside backticks; read it once and rewrite it in the new form
+                    local data = content:match("`(%b{})`")
+                    if data then
+                        local okData, t = pcall(function() return HttpService:JSONDecode(data) end)
+                        if okData and type(t) == "table" then presence = t end
+                    end
                 end
             elseif code == 429 then
                 local okDec, msg = pcall(function() return HttpService:JSONDecode(body or "") end)
                 retryAfter = okDec and type(msg) == "table" and tonumber(msg.retry_after) or 2
             else
                 note("read failed: " .. tostring(err or code) .. (code == 404 and " (is CountMessageId right, and was it made by this webhook?)" or ""))
+                if code == 404 and not fromConfig then
+                    -- the saved message was deleted: make a new one
+                    local newId = createMessage()
+                    if newId ~= "" then id = newId end
+                end
             end
             if code == 200 then
                 presence[me] = now
@@ -10120,9 +10156,10 @@ do
                 for uid, seen in pairs(presence) do
                     if type(seen) == "number" and now - seen <= STALE then live[uid] = seen count += 1 end
                 end
-                local okEnc, json = pcall(function() return HttpService:JSONEncode(live) end)
-                if okEnc then
-                    local content = string.format("**Players using Eggzy Hub: %d**\nUpdated <t:%d:T>\n`%s`", count, now, json)
+                local parts = {}
+                for uid, seen in pairs(live) do parts[#parts + 1] = tostring(uid) .. ":" .. tostring(math.floor(seen)) end
+                do
+                    local content = string.format("**Players using Eggzy Hub: %d**\nUpdated <t:%d:T> [.](<https://discord.com/#%s>)", count, now, table.concat(parts, ","))
                     if #content > 1900 then note("too many players for one message (" .. count .. "), the list was not saved") else
                         local pCode, pBody, pErr = call("PATCH", "/messages/" .. id, { content = content, allowed_mentions = { parse = {} } })
                         if pCode and pCode >= 200 and pCode < 300 then
