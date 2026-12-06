@@ -22,58 +22,31 @@ do
     end
 end
 
--- Everything the hub prints is also kept in EggzyHub_log.txt (last 400 lines, survives server teleports),
--- so one file shows what happened before and after a teleport.
+-- Output is OFF: nothing the hub prints reaches the console or a file, so there is nothing for another script to read.
+-- Set HUB_OUTPUT = true here (only here, no getgenv switch) while debugging: console plus EggzyHub_log.txt (last 400 lines).
+local HUB_OUTPUT = false
 local rawPrint = print
 local LOG_FILE = "EggzyHub_log.txt"
 local logBuf = {}
 if isfile and readfile and isfile(LOG_FILE) then
-    local okR, old = pcall(readfile, LOG_FILE)
-    if okR and type(old) == "string" then
-        for line in old:gmatch("[^\n]+") do logBuf[#logBuf + 1] = line end
-        while #logBuf > 300 do table.remove(logBuf, 1) end
+    if HUB_OUTPUT then
+        local okR, old = pcall(readfile, LOG_FILE)
+        if okR and type(old) == "string" then
+            for line in old:gmatch("[^\n]+") do logBuf[#logBuf + 1] = line end
+            while #logBuf > 300 do table.remove(logBuf, 1) end
+        end
+    elseif delfile then
+        pcall(delfile, LOG_FILE)
+    elseif writefile then
+        pcall(writefile, LOG_FILE, "")
     end
 end
--- Routine startup and "all is fine" lines are kept out of the console (they still go to EggzyHub_log.txt). Problems, results and everything else still print.
--- Set getgenv().EggzyVerbose = true before running to see everything again.
-local QUIET = {
-  lines = {
-    "^%-%-%-%- EggzyHub started", "%[EggzyAntiAFK%]", "%[EggzyDiscord%] skipped", "%[EggzyMentor%] progress file",
-    "%[EggzyHub%] game:", "%[EggzyHub%] Shindo%-only pages hidden", "%[EggzySpinner%] %a+ Spinner: idle", "%[EggzyHub%] Loaded successfully",
-    "%[EggzyHub%] Unloaded completely", "%[EggzyHub%] this place is not in Config.Games",
-    "%[EggzyCount%] ok,", "%[EggzyWebhook%] exec notice: sent", "%[EggzyWebhook%] skipped: auto%-reload",
-    "%[EggzyKill%] root=", "%[EggzyKey%]",
-    "%[EggzyMM2%] listening for roles", "%[EggzyMM2%] action bar ready", "%[EggzyMM2%] roles received",
-  },
-  -- Mentor lines are step-by-step progress; they print only when they look like a problem.
-  unlessProblem = { "%[EggzyMentor%]" },
-  problemWords = { "error", "failed", "could not", "cannot", "can't", "unknown", "missing", "stuck", "timeout", "not found" },
-}
 local function print(...)
+    if not HUB_OUTPUT then return end
     local parts = {}
     for i = 1, select("#", ...) do parts[i] = tostring((select(i, ...))) end
     local text = table.concat(parts, " ")
-    local verbose = false
-    pcall(function() verbose = getgenv().EggzyVerbose == true end)
-    local quiet = false
-    if not verbose then
-        for _, pat in ipairs(QUIET.lines) do
-            if text:find(pat) then quiet = true break end
-        end
-        if not quiet then
-            for _, pat in ipairs(QUIET.unlessProblem) do
-                if text:find(pat) then
-                    quiet = true
-                    local low = text:lower()
-                    for _, w in ipairs(QUIET.problemWords) do
-                        if low:find(w, 1, true) then quiet = false break end
-                    end
-                    break
-                end
-            end
-        end
-    end
-    if not quiet then rawPrint(...) end
+    rawPrint(text)
     logBuf[#logBuf + 1] = os.date("%X") .. " " .. text
     while #logBuf > 400 do table.remove(logBuf, 1) end
     if writefile then pcall(writefile, LOG_FILE, table.concat(logBuf, "\n")) end
@@ -130,10 +103,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.298-quieter-console",
+    BuildNote = "v1.7.301-hardened-anti-tamper",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 298 },
+    Version = { Tweaks = 301 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -366,6 +339,14 @@ Config.Blacklist = {
     UserIds  = {},               -- numeric UserIds to block (safer than names, which can be changed)
     Message  = "You are blacklisted from this script.",
 }
+
+-- Anti-tamper: kicks the local player when another executor script reads or hooks the console output.
+Config.AntiTamper = {
+    Enabled     = true,
+    IntervalMin = 0.2, -- seconds between scans, randomised between Min and Max
+    IntervalMax = 0.4,
+    Message     = "Eggzy Hub: tampering detected.",
+}
 do
     local bl = Config.Blacklist
     local blocked = false
@@ -428,6 +409,159 @@ end
 local connections = {}
 local function track(c) connections[#connections + 1] = c; return c end
 local Alive = true
+
+-- ===================== ANTI-TAMPER =====================
+-- Traps: executor calls to LogService:GetLogHistory (namecall and direct), executor connections on LogService.MessageOut,
+-- hooks on print / warn / the detection functions, and removal of our own history hook.
+-- The hub must never call GetLogHistory or connect to MessageOut itself. The kick message carries the reason code.
+do
+    local cfg = Config.AntiTamper
+    if cfg.Enabled then
+        local LogService = game:GetService("LogService")
+        local listConnections = getconnections or get_signal_cons
+        local isExecutorFn = isexecutorclosure or isourclosure or checkclosure
+        local isHooked = isfunctionhooked
+        local fromExecutor = checkcaller
+        local wrap = newcclosure
+        local hookFn, restoreFn = hookfunction, restorefunction
+        local hookMeta, methodName = hookmetamethod, getnamecallmethod
+        local rawWarn = warn
+
+        local rawRequest = request or http_request or (syn and syn.request) or (http and http.request)
+        local rawDebugGetHook = debug and debug.gethook
+        local watched = { P = rawPrint, W = rawWarn, C = listConnections, E = isExecutorFn, R = rawRequest }
+        local tripped, historyFn, historyVerifiable = false, nil, false
+
+        -- Kick() can itself be hooked/blocked by whatever is reading us, so back it up with two more exits.
+        local function kick(code)
+            local msg = cfg.Message .. " [" .. code .. "]"
+            local left = false
+            pcall(function() LocalPlayer.AncestryChanged:Once(function() left = true end) end)
+            pcall(function() LocalPlayer:Kick(msg) end)
+            task.delay(0.5, function()
+                if left or not LocalPlayer or not LocalPlayer.Parent then return end
+                pcall(function() game:GetService("TeleportService"):Teleport(game.PlaceId) end)
+                task.delay(0.5, function()
+                    if left or not LocalPlayer or not LocalPlayer.Parent then return end
+                    pcall(function() LocalPlayer:Kick(msg) end)
+                end)
+            end)
+        end
+
+        local function trip(code)
+            if tripped then return end
+            tripped = true
+            task.defer(function()
+                pcall(function()
+                    local unload = getgenv().EggzyHubUnload
+                    if type(unload) == "function" then unload() end
+                end)
+                Alive = false
+                kick(code)
+            end)
+        end
+
+        local function scan()
+            if listConnections and isExecutorFn then
+                local ok, list = pcall(listConnections, LogService.MessageOut)
+                if ok and type(list) == "table" then
+                    for _, c in ipairs(list) do
+                        local okF, foreign = pcall(function()
+                            local fn = c.Function
+                            return type(fn) == "function" and isExecutorFn(fn) == true
+                        end)
+                        if okF and foreign then return "T1" end
+                    end
+                end
+            end
+            if isHooked then
+                for key, fn in pairs(watched) do
+                    local ok, hooked = pcall(isHooked, fn)
+                    if ok and hooked == true then return "T2" .. key end
+                end
+                if historyVerifiable then
+                    local ok, hooked = pcall(isHooked, historyFn)
+                    if ok and hooked == false then return "T3" end
+                end
+            end
+            if rawDebugGetHook then
+                -- a debugger/hook attached to OUR thread can read locals (print, logBuf, webhook urls) directly;
+                -- a hook on another thread is normal for some executor consoles and is not flagged
+                local ok, fn = pcall(rawDebugGetHook)
+                if ok and fn ~= nil then return "T5" end
+            end
+            return nil
+        end
+
+        -- true: this call must get an empty history. Calls from the game's own scripts always pass through.
+        local function deny()
+            if not fromExecutor() then return false end
+            if tripped then return true end
+            if not Alive then return false end
+            trip("T4")
+            return true
+        end
+
+        local found = scan()
+        if found then
+            kick(found)
+            return
+        end
+
+        local trapDirect, trapNamecall = false, false
+        if fromExecutor and wrap and hookFn then
+            trapDirect = pcall(function()
+                local target = LogService.GetLogHistory
+                local old
+                old = hookFn(target, wrap(function(...)
+                    if deny() then return {} end
+                    return old(...)
+                end))
+                historyFn = target
+            end)
+            if trapDirect and isHooked then
+                local ok, hooked = pcall(isHooked, historyFn)
+                historyVerifiable = ok and hooked == true
+            end
+        end
+        if fromExecutor and wrap and hookMeta and methodName then
+            -- stays installed after unload as a pass-through: later hooks (MM2 Silent Aim) may be chained on top of it
+            trapNamecall = pcall(function()
+                local old
+                old = hookMeta(game, "__namecall", wrap(function(...)
+                    if methodName() == "GetLogHistory" and deny() then return {} end
+                    return old(...)
+                end))
+            end)
+        end
+
+        -- called by unload; after a detection the history hook stays so the reader keeps getting nothing
+        cfg.Stop = function()
+            if not tripped and historyFn and restoreFn then
+                historyVerifiable = false
+                pcall(restoreFn, historyFn)
+                historyFn = nil
+            end
+        end
+
+        local missing = {}
+        if not (listConnections and isExecutorFn) then missing[#missing + 1] = "MessageOut scan" end
+        if not isHooked then missing[#missing + 1] = "hook scan" end
+        if not trapDirect then missing[#missing + 1] = "GetLogHistory direct trap" end
+        if not trapNamecall then missing[#missing + 1] = "GetLogHistory namecall trap" end
+        if not rawDebugGetHook then missing[#missing + 1] = "debug hook scan" end
+        if #missing > 0 then rawWarn("[EggzyTamper] unavailable on this executor: " .. table.concat(missing, ", ")) end
+
+        task.spawn(function()
+            while Alive and not tripped do
+                task.wait(cfg.IntervalMin + math.random() * (cfg.IntervalMax - cfg.IntervalMin))
+                if not Alive then break end
+                local reason = scan()
+                if reason then trip(reason) end
+            end
+        end)
+    end
+end
 
 local State = { 
     Fly = false, Noclip = false, AutoQuest = false, Kill = false,
@@ -2864,7 +2998,7 @@ function T3.questSnapshot(tag)
         end
     end
     T3.snapLog[#T3.snapLog + 1] = table.concat(lines, "\n")
-    if writefile then pcall(writefile, Config.Mentor.QuestSnapshotFile, table.concat(T3.snapLog, "\n\n")) end
+    if HUB_OUTPUT and writefile then pcall(writefile, Config.Mentor.QuestSnapshotFile, table.concat(T3.snapLog, "\n\n")) end
     if Config.Debug then print("[EggzyMentor] quest snapshot saved: " .. tostring(tag)) end
 end
 
@@ -2915,6 +3049,7 @@ function T3.queueReload()
     -- dying silently, and runs once per server (re-arming below can queue it several times).
     local code = table.concat({
         'local function logLine(msg)',
+        HUB_OUTPUT and '' or '  do return end',
         '  pcall(function()',
         '    if not writefile then return end',
         '    local old = (isfile and isfile("EggzyHub_log.txt") and readfile("EggzyHub_log.txt")) or ""',
@@ -6209,6 +6344,7 @@ Config.Collector = {
 }
 
 T3.collectorSource = [==[
+local function print() end
 -- Boss Collector module. Loaded by the hub with loadstring inside a pcall, so a mistake in here can never stop the hub from starting.
 -- Everything it needs from the hub arrives in the Hub table (the same helpers the Money Grind and Instant Kill use).
 return function(Hub)
@@ -7098,7 +7234,7 @@ function T3.startCollector(resumeList)
     if T3.collectorMod and T3.collectorMod.running then return end
     State.Collector = true
     Config.Collector.Status = "starting..."
-    local fn, err = loadstring(T3.collectorSource)
+    local fn, err = loadstring(HUB_OUTPUT and T3.collectorSource:gsub("^local function print%(%) end\n", "") or T3.collectorSource)
     if not fn then
         print("[EggzyCollector] could not compile: " .. tostring(err))
         Config.Collector.Status = "could not compile: " .. tostring(err)
@@ -7219,6 +7355,7 @@ for _, cat in ipairs(Config.AutoBuy.Categories) do cat.call = Config.AutoBuy.Unl
 State.AutoBuy = false
 
 T3.autoBuySource = [===[
+local function print() end
 -- Auto Buy module, compiled by the hub inside a pcall so a mistake here can never stop the hub from loading.
 return function(Hub)
     local A = { running = false }
@@ -7351,7 +7488,7 @@ function T3.startAutoBuy()
     if T3.autoBuyMod and T3.autoBuyMod.running then return end
     State.AutoBuy = true
     Config.AutoBuy.Status = "starting..."
-    local fn, err = loadstring(T3.autoBuySource)
+    local fn, err = loadstring(HUB_OUTPUT and T3.autoBuySource:gsub("^local function print%(%) end\n", "") or T3.autoBuySource)
     if not fn then
         Config.AutoBuy.Status = "could not compile: " .. tostring(err)
         print("[EggzyAutoBuy] could not compile: " .. tostring(err))
@@ -7388,7 +7525,7 @@ function T3.buyNow()
     if T3.buyNowBusy then return end
     T3.buyNowBusy = true
     task.spawn(function()
-        local fn = loadstring(T3.autoBuySource)
+        local fn = loadstring(HUB_OUTPUT and T3.autoBuySource:gsub("^local function print%(%) end\n", "") or T3.autoBuySource)
         local okB, builder = pcall(fn or function() end)
         local okM, mod
         if okB and type(builder) == "function" then okM, mod = pcall(builder, T3.autoBuyHub()) end
@@ -9645,6 +9782,7 @@ Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 5)
 
 T3.unloadHub = function()
     Alive = false
+    pcall(function() if Config.AntiTamper.Stop then Config.AntiTamper.Stop() end end)
     State.Mentor = false
     pcall(T3.stopCollector)
     pcall(T3.rellStop)
