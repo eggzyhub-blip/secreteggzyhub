@@ -106,7 +106,7 @@ local Config = {
     BuildNote = "v1.7.350-anticheat-evasion",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 350 },
+    Version = { Tweaks = 364 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -570,7 +570,8 @@ local State = {
     Returning = false, AutoRank = false,
     ScrollTrip = false, -- true while the scroll stealer is away from the grind position
     BossAlive = nil,
-    ESP = { ScrollESP = false, BossDropESP = false, Players = false, BossNPCESP = false } 
+    ESP = { ScrollESP = false, BossDropESP = false, Players = false, BossNPCESP = false },
+    Blade = { AutoParry = true, Parries = 0, Target = nil, Speed = 0, Distance = nil, TTI = nil, LastHoldMs = nil, PingMs = nil, WindowUsedMs = nil, LastClick = nil, LastClickTarget = nil, LastMiss = nil, Hits = 0, Misses = 0, Reason = "starting" }, -- AutoParry starts ON like the pasted script; see Config.Blade
 }
 
 -- ===================== MAP & VILLAGE DETECTOR =====================
@@ -4764,6 +4765,34 @@ Config.Chess = {
     },
 }
 
+-- Blade Ball auto parry. FROM YOUR SCRIPT (pasted, not captured by me, UNVERIFIED on the current build): every name and number below.
+Config.Blade = {
+    ToggleKey = Enum.KeyCode.P,
+    BallsFolder = "Balls",       -- Workspace.Balls
+    RealBallAttr = "realBall",   -- attribute == true marks the real ball
+    TargetAttr = "target",       -- attribute holding the targeted player's Name
+    SpeedChild = "zoomies",      -- optional child whose .VectorVelocity.Magnitude is the speed; falls back to ball.Velocity
+    MinSpeed = 0,                -- FROM YOUR SCREENSHOT (was 35 in the pasted script): ignore balls slower than this (studs/s); 0 = no filter
+    SlowBallFloor = 0,           -- FROM YOUR SCREENSHOT (inactive while MinSpeed is 0): a ball slower than MinSpeed is still parried if it is confirmed moving toward you and at least this fast. Guess-type value, tune it
+    SpeedPad = 6,                -- FROM YOUR SCREENSHOT and the pasted script: time to impact = distance / (speed + SpeedPad)
+    WindowMs = 150,              -- FROM YOUR SCREENSHOT (was 500 in the pasted script): parry when time to impact <= this (with AutoWindow on: the base at zero latency)
+    RequireApproach = false,     -- only click when the ball is moving TOWARD you. New (not in the pasted script) and OFF by default: a homing/curving ball's velocity vector may not point at you, which would block real parries (unverified either way)
+    RetryWhenClose = true,       -- FROM YOUR SCREENSHOT (ON, always on while Auto Parry is on): one more click per ball when the first did not stop it, only while time to impact is still >= MinWindowMs. Unverified: whether the game accepts a second click
+    RetryWindowMs = 170,         -- retry only when time to impact is between MinWindowMs and this
+    RetryMinGapMs = 100,         -- and at least this long after the first click
+    MissLogDist = 15,            -- when a ball that targets you gets this close with no click, the reason is recorded in Last Miss
+    AutoWindow = true,           -- window in use = WindowMs + your ping + half a frame; MY assumption (the click needs about one round trip to reach the server), not captured from the game
+    MinWindowMs = 125,           -- FROM YOU: a window below about 125 ms is too late and the ball kills you; the window in use never goes below this
+    PingMaxMs = 600,             -- ping readings above this are clamped
+    WindowMaxMs = 2000,          -- the window in use never exceeds this
+    ClickHoldMs = 1,             -- FROM YOUR SCREENSHOT (was 12): mouse down to mouse up
+    RearmMs = 100,               -- FROM YOUR SCREENSHOT (was 500): parried flag clears this long after a parry, ONLY when RefireWhileTargeted is on
+    RefireWhileTargeted = false, -- false: after a parry it stays disarmed until the ball's target changes or a new ball spawns (a missed parry is not re-clicked every RearmMs, which looked like holding block); true: the pasted script's behaviour
+    MaxRearmMs = 800,            -- with RefireWhileTargeted off, safety re-arm if the ball is never seen moving away and the target never changes
+    AwayRearmMinMs = 150,        -- a ball seen moving away re-arms, but only this long after the click (ignores a curve's first frames)
+    ClickWatchdogMs = 100,       -- a mouse-down older than this is force-released
+}
+
 Config.Games = {
     {
         key = "shindo", name = "Shindo Life",
@@ -4778,6 +4807,17 @@ Config.Games = {
         placeIds = {}, -- UNSET: run print(game.PlaceId, game.GameId) in MM2 and paste the numbers here; matched by place name until then
         gameIds = {},  -- UNSET
         names = { "murder mystery 2" }, -- lower-case place name, matched exactly; the hub prints the name it saw, adjust if MM2 shows another title
+    },
+    {
+        key = "blade", name = "Blade Ball",
+        placeIds = {}, -- UNSET: run print(game.PlaceId, game.GameId) in your place and paste the numbers here to skip the name lookup
+        gameIds = {},  -- UNSET
+        names = { "blade ball" },
+        nameContains = "blade ball", -- lower-case substring of the place name, so "[UPDATE] Blade Ball" etc. still match
+        -- Fingerprint for a place that is not named Blade Ball (your own game): Workspace.Balls exists. Any other game with a Workspace.Balls folder would also match;
+        -- getgenv().EggzyGame = "blade" forces it, any other key forces that game instead.
+        workspaceChildren = { "Balls" },
+        playerChildren = {},
     },
     {
         -- Catch-all: no specific chess game was named, so this matches ANY place whose name contains "chess"
@@ -4863,7 +4903,7 @@ do
             local t1 = os.clock()
             repeat
                 for _, entry in ipairs(Config.Games) do
-                    if hasAllChildren(LocalPlayer, entry.playerChildren) then
+                    if hasAllChildren(LocalPlayer, entry.playerChildren) or hasAllChildren(Workspace, entry.workspaceChildren) then
                         g, how = entry, "player fingerprint"
                         break
                     end
@@ -6658,7 +6698,7 @@ do
     versionRight.TextColor3 = Theme.Accent
     local statusRight = createInfoRow(body, "Status", "Active", 1)
     statusRight.TextColor3 = Theme.Success
-    local gameNames = { shindo = "Shindo Life", mm2 = "Murder Mystery 2" }
+    local gameNames = { shindo = "Shindo Life", mm2 = "Murder Mystery 2", blade = "Blade Ball" }
     -- A game the hub has its own pages for keeps its fixed name; anything else shows the real Roblox
     -- place name. If the early lookup timed out (Config.PlaceName nil) it is fetched again here in the
     -- background and the row updates when it returns; "Unknown" only if Roblox gives no name at all.
@@ -6734,6 +6774,16 @@ do
             setRow("Flight", State.Fly)
             setRow("Y Pos", root and string.format("%.0f", root.Position.Y) or "—")
         end
+    elseif Config.Game == "blade" then
+        addRow("Auto Parry"); addRow("Target"); addRow("Ball Speed"); addRow("Time To Impact"); addRow("Parries")
+        refresh = function(root)
+            local B = State.Blade
+            setRow("Auto Parry", B.AutoParry == true)
+            setRow("Target", B.Target ~= nil and tostring(B.Target) or "none")
+            setRow("Ball Speed", B.Distance ~= nil and string.format("%.0f", B.Speed) or "—")
+            setRow("Time To Impact", B.TTI and string.format("%.3f s", B.TTI) or "—")
+            setRow("Parries", B.Parries)
+        end
     end
 
     if refresh then
@@ -6773,8 +6823,8 @@ do
     end)
 end
 
--- Instant Kill (loop above, Config.Kill): shown in every game except MM2, where it has no use and stays off the GUI.
-if Config.Game ~= "mm2" then
+-- Instant Kill (loop above, Config.Kill): Shindo Life only. Every other game (MM2, Blade Ball, chess, Universal) has no toggle for it.
+if Config.Game == "shindo" then
     local card, body = createCard(playerPage, "Combat", 1)
     createToggle(body, "Instant Kill", 1, function() return State.Kill end, function(v)
         State.Kill = v
@@ -9726,6 +9776,278 @@ local chessPage = createPage("Chess")
     end)
 end)()
 
+-- ===================== BLADE BALL (auto parry) =====================
+-- Ported from the auto-parry script you gave me. Everything the logic reads comes from that script and is UNVERIFIED on the current build:
+--   Workspace.Balls (folder) > a BasePart with attribute realBall == true > attribute target (the targeted player's Name) > optional child "zoomies"
+--   (VectorVelocity, a LinearVelocity-style constraint) > HumanoidRootPart for the distance. Names live in Config.Blade, the numbers (35 / 6 / 0.50 s / 0.012 s) too.
+-- Rule it keeps: ball speed >= MinSpeed, ball targets you, distance / (speed + SpeedPad) <= WindowMs, then one left click (VirtualInputManager) and re-arm.
+-- Differences from the pasted script, all on purpose: the parried flag is set BEFORE the click (the pasted one set it after a 12 ms wait, so a frame in that
+-- window could fire a second click); stale re-arm timers are ignored; a missing Workspace.Balls no longer errors at load; reads are validated (finite numbers,
+-- character alive); the click is released on unload; the optimizer (graphics lowering, particles off) was removed from the hub on request.
+;(function()
+    if Config.Game ~= "blade" then return end
+    local cfg, S = Config.Blade, State.Blade
+
+    createNavButton("Blade", 3, "◆")
+    local bladePage = createPage("Blade")
+
+    -- ---- pure helpers (no game access) ----
+    local function finite(n)
+        return type(n) == "number" and n == n and math.abs(n) ~= math.huge
+    end
+    -- seconds until impact, or nil when the inputs are unusable
+    local function timeToImpact(distance, speed, pad)
+        if not (finite(distance) and finite(speed) and finite(pad)) then return nil end
+        if distance < 0 or speed < 0 then return nil end
+        local denom = speed + pad
+        if denom <= 0 then return nil end
+        return distance / denom
+    end
+    -- window actually used: base + ping + half a frame (the click fires on the first frame past the threshold, on average half a frame late), clamped
+    local function effectiveWindowMs(baseMs, pingMs, frameMs, pingMax, windowMax)
+        if not finite(baseMs) then return nil end
+        local ping = finite(pingMs) and math.max(0, math.min(pingMs, pingMax)) or 0
+        local frame = finite(frameMs) and math.max(0, math.min(frameMs, 100)) or 0
+        return math.max(0, math.min(baseMs + ping + frame / 2, windowMax))
+    end
+    -- the actual decision: should the parry fire now
+    local function shouldParry(speed, targetsMe, tti, minSpeed, windowSec, alreadyParried)
+        if alreadyParried or not targetsMe or tti == nil then return false end
+        if speed < minSpeed then return false end
+        return tti <= windowSec
+    end
+
+    -- ---- game reads ----
+    local function getBalls() return Workspace:FindFirstChild(cfg.BallsFolder) end
+    -- every real ball is considered: the one targeting you wins (the pasted script took the first real ball found, which can be someone else's)
+    local function getRealBall()
+        local folder = getBalls()
+        if not folder then return nil end
+        local first
+        for _, ball in ipairs(folder:GetChildren()) do
+            if ball:IsA("BasePart") and ball:GetAttribute(cfg.RealBallAttr) == true then
+                if ball:GetAttribute(cfg.TargetAttr) == LocalPlayer.Name then return ball end
+                first = first or ball
+            end
+        end
+        return first
+    end
+    local function readVelocityVec(ball)
+        local z = ball:FindFirstChild(cfg.SpeedChild)
+        if z then
+            local ok, v = pcall(function() return z.VectorVelocity end)
+            if ok and typeof(v) == "Vector3" and finite(v.Magnitude) then return v end
+        end
+        local ok, v = pcall(function() return ball.Velocity end)
+        if ok and typeof(v) == "Vector3" and finite(v.Magnitude) then return v end
+        return nil
+    end
+    local function readSpeed(ball)
+        local z = ball:FindFirstChild(cfg.SpeedChild)
+        if z then
+            local ok, v = pcall(function() return z.VectorVelocity.Magnitude end)
+            if ok and finite(v) then return v end
+        end
+        local ok, v = pcall(function() return ball.Velocity.Magnitude end)
+        if ok and finite(v) then return v end
+        return nil
+    end
+
+    -- ---- click ----
+    local holding, downAt = false, nil
+    local function mouse(down)
+        if not (okVim and VIM) then return false end
+        return (pcall(function() VIM:SendMouseButtonEvent(0, 0, 0, down, game, 0) end))
+    end
+    local function release()
+        if downAt then S.LastHoldMs = (os.clock() - downAt) * 1000 end
+        mouse(false)
+        holding, downAt = false, nil
+    end
+    local function click()
+        if holding then return end
+        holding, downAt = true, os.clock()
+        mouse(true)
+        task.delay(cfg.ClickHoldMs / 1000, function()
+            if holding then release() end
+        end)
+    end
+
+    -- ---- arming ----
+    local parried, parryId = false, 0
+    local clickAt, missLogged, retriedId = 0, false, -1
+    -- Result tracking. A click counts as a DEFLECT when the same ball's target changes away from you within 1.5 s of it; a MISS when that ball
+    -- vanishes/changes while still targeting you, or 1.5 s pass with it still on you. Inference from the target attribute, not a game signal.
+    local pend, lastMine = nil, false
+    local function resolvePending(isHit)
+        if not pend then return end
+        if isHit then S.Hits = S.Hits + 1 else S.Misses = S.Misses + 1 end
+        pend = nil
+    end
+    local function noteBlock(reason, mine, distance, speed, tti, winMs)
+        S.Reason = reason
+        if mine and not missLogged and distance <= cfg.MissLogDist then
+            missLogged = true
+            S.LastMiss = string.format("%s | d %.0f v %.0f t %s w %s", reason, distance, speed, tti and string.format("%.2f", tti) or "-", winMs and string.format("%.0f", winMs) or "-")
+        end
+    end
+    local lastBall = nil -- a different real ball instance than last frame = a new ball: clear the parried flag
+
+    local pingEma, frameEma = nil, nil
+    task.spawn(function()
+        local okS, StatsSvc = pcall(game.GetService, game, "Stats")
+        while Alive and bladePage.Parent do
+            if okS and StatsSvc then
+                local okP, v = pcall(function() return StatsSvc.Network.ServerStatsItem["Data Ping"]:GetValue() end)
+                if okP and finite(v) and v >= 0 then
+                    pingEma = pingEma and (pingEma * 0.7 + v * 0.3) or v
+                    S.PingMs = pingEma
+                end
+            end
+            task.wait(0.25)
+        end
+    end)
+
+    track(RunService.PreSimulation:Connect(function(dt)
+        if finite(dt) and dt > 0 then
+            local ms = dt * 1000
+            frameEma = frameEma and (frameEma * 0.95 + ms * 0.05) or ms
+        end
+        -- watchdog first, so a click can never stay down even if the delayed release was lost or the toggle was switched off mid-click
+        if holding and downAt and (os.clock() - downAt) * 1000 > cfg.ClickWatchdogMs then
+            release()
+            mouse(false)
+        end
+        if not Alive then return end
+        if not S.AutoParry then S.Reason = "Auto Parry is off"; return end
+        local ball = getRealBall()
+        if not ball then
+            S.Target, S.Speed, S.Distance, S.TTI = nil, 0, nil, nil
+            S.Reason = "no real ball"
+            lastBall = nil
+            if pend and lastMine then resolvePending(false) else pend = nil end
+            return
+        end
+        if ball ~= lastBall then
+            if pend and lastMine then resolvePending(false) else pend = nil end
+            lastBall = ball
+            parried = false
+            missLogged = false
+        end
+        local char = LocalPlayer.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        if not hrp then S.Reason = "no character"; return end
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if hum and hum.Health <= 0 then S.Reason = "dead"; return end
+
+        local okD, distance = pcall(function() return (hrp.Position - ball.Position).Magnitude end)
+        if not okD or not finite(distance) then S.Reason = "bad distance"; return end
+        local speed = readSpeed(ball)
+        if not speed then S.Reason = "cannot read ball speed"; return end
+        local target = ball:GetAttribute(cfg.TargetAttr)
+        S.Target, S.Speed, S.Distance, S.TTI = target, speed, distance, nil
+
+        -- is the ball moving toward you (nil = velocity unreadable, nothing is gated on it then)
+        local mine = (target == LocalPlayer.Name)
+        if pend then
+            if not mine then resolvePending(true)
+            elseif os.clock() - pend.at > 1.5 then resolvePending(false) end
+        end
+        lastMine = mine
+        local approaching = nil
+        if distance > 0.001 then
+            local vel = readVelocityVec(ball)
+            if vel then approaching = vel:Dot((hrp.Position - ball.Position).Unit) > 0 end
+        end
+        -- Re-arm after a long clash: the target attribute can stay "you" across several bounces (it only replicates every so often), so
+        -- "target changed" alone never re-armed and the script sat disarmed. A ball seen moving away since the click is a new approach.
+        if parried and approaching == false and (os.clock() - clickAt) > cfg.AwayRearmMinMs / 1000 then
+            parried = false
+        end
+
+        if speed < cfg.MinSpeed and not (approaching == true and speed >= cfg.SlowBallFloor) then
+            noteBlock("ball slower than Min Ball Speed", mine, distance, speed, nil, nil)
+            return
+        end
+        if not mine then
+            parried = false
+            missLogged = false
+            S.Reason = "ball targets " .. tostring(target)
+            return
+        end
+        if cfg.RequireApproach and approaching == false then noteBlock("ball moving away", true, distance, speed, nil, nil); return end
+        local tti = timeToImpact(distance, speed, cfg.SpeedPad)
+        S.TTI = tti
+        local winMs = cfg.WindowMs
+        if cfg.AutoWindow then
+            winMs = effectiveWindowMs(cfg.WindowMs, pingEma, frameEma, cfg.PingMaxMs, cfg.WindowMaxMs) or cfg.WindowMs
+        end
+        if winMs < cfg.MinWindowMs then winMs = cfg.MinWindowMs end
+        S.WindowUsedMs = winMs
+        if shouldParry(speed, true, tti, math.min(cfg.MinSpeed, speed), winMs / 1000, parried) then -- the speed gate above already ran (slow-ball floor included)
+            parried = true
+            clickAt = os.clock()
+            parryId = parryId + 1
+            local myId = parryId
+            S.Parries = S.Parries + 1
+            S.LastClick = string.format("d %.0f | v %.0f | t %.2f", distance, speed, tti or -1)
+            S.LastClickTarget = tostring(target)
+            S.Reason = "clicked"
+            missLogged = false
+            pend = { at = os.clock() }
+            click()
+            local rearmMs = cfg.RefireWhileTargeted and cfg.RearmMs or cfg.MaxRearmMs
+            task.delay(rearmMs / 1000, function()
+                if parryId == myId then parried = false end
+            end)
+        elseif parried then
+            if cfg.RetryWhenClose and retriedId ~= parryId and tti and tti <= cfg.RetryWindowMs / 1000 and tti >= cfg.MinWindowMs / 1000
+                and (os.clock() - clickAt) >= cfg.RetryMinGapMs / 1000 then
+                retriedId = parryId
+                clickAt = os.clock()
+                S.Parries = S.Parries + 1
+                S.LastClick = string.format("RETRY d %.0f | v %.0f | t %.2f", distance, speed, tti)
+                S.Reason = "retry click"
+                click()
+            else
+                noteBlock("clicked, waiting to re-arm", true, distance, speed, tti, winMs)
+            end
+        else
+            noteBlock("targets you, waiting for the window", true, distance, speed, tti, winMs)
+        end
+    end))
+
+    local function notify(title, text)
+        pcall(function()
+            game:GetService("StarterGui"):SetCore("SendNotification", { Title = title, Text = text, Duration = 2 })
+        end)
+    end
+    track(UserInputService.InputBegan:Connect(function(input, gameProcessed)
+        if gameProcessed or input.KeyCode ~= cfg.ToggleKey then return end
+        S.AutoParry = not S.AutoParry
+        parried = false
+        if not S.AutoParry and holding then release() end
+        notify("Auto Parry", S.AutoParry and "Enabled" or "Disabled")
+    end))
+
+    T3.bladeStop = function()
+        S.AutoParry = false
+        if holding then release() end
+        mouse(false)
+    end
+
+    -- ---- page ----
+    do
+        local card, body = createCard(bladePage, "Auto Parry", 1)
+        -- Auto Window (ping), Retry When Close and the 125 ms floor are always on while this is on; Re-fire, Only When Approaching and Performance Mode are gone (off).
+        createToggle(body, "Auto Parry", 1, function() return S.AutoParry end, function(v)
+            S.AutoParry = v
+            parried = false
+            if not v and holding then release() end
+        end, nil, "Clicks when the real ball targets you and impact is inside the window. Hotkey: P.")
+    end
+end)()
+
 -- ===================== UNIVERSAL (any game with no dedicated page) =====================
 -- For a game that isn't Shindo Life, MM2, or a detected chess game: six top-level tabs instead of
 -- one nested page, and self-contained -- Movement/Visual carry their own Fly/Noclip/Speed/Infinite
@@ -12293,6 +12615,7 @@ T3.unloadHub = function()
     pcall(stopFaceLock)
     pcall(T3.stopAim)
     pcall(T3.chessStop) -- clears any Best Play ESP outline left on the real game's own board
+    pcall(T3.bladeStop) -- releases a held click and turns Blade Ball auto parry off
     stopFly()
     forceReleaseInputs()
     pcall(function() getgenv().EggzyPanic = nil end)
