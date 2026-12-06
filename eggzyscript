@@ -103,10 +103,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.332-autoplay-removed",
+    BuildNote = "v1.7.333-hide-chess-outside-chess",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 332 },
+    Version = { Tweaks = 333 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -4882,6 +4882,7 @@ local hideShindoPages = (Config.Game ~= "shindo" and Config.Game ~= "unknown")
 -- pages included, so a Shindo-only page does not need separate chess handling here.
 local NonChessPages = { Player = true, Combat = true, Farm = true, ESP = true }
 local hideNonChessPages = (Config.Game == "chess")
+local hideChessPage = (Config.Game ~= "chess" and Config.Game ~= "unknown")
 if hideShindoPages then print("[EggzyHub] Shindo-only pages hidden") end
 
 -- MM2: listen for the role data (see MM2 ROLES above). Only runs in MM2.
@@ -6259,7 +6260,7 @@ local function createNavButton(name, order, icon)
     btn.AutoButtonColor = false
     btn.BorderSizePixel = 0
     btn.LayoutOrder = order
-    btn.Visible = not (hideShindoPages and ShindoOnlyPages[name]) and not (hideNonChessPages and name ~= "Home" and name ~= "Chess")
+    btn.Visible = not (hideShindoPages and ShindoOnlyPages[name]) and not (hideNonChessPages and name ~= "Home" and name ~= "Chess") and not (hideChessPage and name == "Chess")
     btn.Parent = navContainer
     Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 7)
     local textPad = Instance.new("UIPadding", btn)
