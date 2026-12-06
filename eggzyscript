@@ -103,10 +103,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.301-hardened-anti-tamper",
+    BuildNote = "v1.7.332-autoplay-removed",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 301 },
+    Version = { Tweaks = 332 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -3810,6 +3810,675 @@ task.spawn(function()
     end
 end)
 
+-- ===================== CHESS ENGINE (pure, no game calls) =====================
+-- Board, FEN, fully legal move generation (castling/en-passant/promotion/check), negamax search.
+-- Verified standalone against known perft counts (see the project notes); nothing in this block
+-- touches game/Roblox APIs, so it is checkable on its own outside the game.
+local Chess = (function()
+-- chess_engine.lua
+-- Pure Lua 5.1/5.3/Luau-compatible chess engine: board representation, FEN import/export,
+-- fully legal move generation (castling, en passant, promotion, check/pin safety), negamax
+-- search with alpha-beta pruning and iterative deepening. No Roblox API calls anywhere in
+-- this file, so it is testable standalone (see the perft/search self-tests at the bottom,
+-- run with `texlua chess_engine.lua` or any Lua 5.1+ interpreter).
+
+local Chess = {}
+
+-- ===================== BOARD =====================
+-- state.board[rank][file], rank 1..8 = ranks "1".."8", file 1..8 = files a..h. false = empty.
+-- Pieces: uppercase = white (P N B R Q K), lowercase = black (p n b r q k).
+
+local FILES = "abcdefgh"
+
+local function sqName(file, rank)
+    return FILES:sub(file, file) .. tostring(rank)
+end
+
+local function parseSq(name)
+    local f = FILES:find(name:sub(1, 1))
+    local r = tonumber(name:sub(2, 2))
+    return f, r
+end
+
+local function newEmptyBoard()
+    local b = {}
+    for r = 1, 8 do
+        b[r] = {}
+        for f = 1, 8 do b[r][f] = false end
+    end
+    return b
+end
+
+function Chess.FromFEN(fen)
+    local parts = {}
+    for part in fen:gmatch("%S+") do parts[#parts + 1] = part end
+    local placement, turn, castling, ep, halfmove, fullmove =
+        parts[1], parts[2] or "w", parts[3] or "-", parts[4] or "-", tonumber(parts[5]) or 0, tonumber(parts[6]) or 1
+
+    local board = newEmptyBoard()
+    local rank = 8
+    for row in placement:gmatch("[^/]+") do
+        local file = 1
+        for ch in row:gmatch(".") do
+            if ch:match("%d") then
+                file = file + tonumber(ch)
+            else
+                board[rank][file] = ch
+                file = file + 1
+            end
+        end
+        rank = rank - 1
+    end
+
+    local state = {
+        board = board,
+        turn = turn,
+        castling = {
+            wK = castling:find("K") ~= nil,
+            wQ = castling:find("Q") ~= nil,
+            bK = castling:find("k") ~= nil,
+            bQ = castling:find("q") ~= nil,
+        },
+        ep = (ep ~= "-") and { parseSq(ep) } or nil,
+        halfmove = halfmove,
+        fullmove = fullmove,
+    }
+    if state.ep then state.ep = { file = state.ep[1], rank = select(2, parseSq(ep)) } end
+    return state
+end
+
+function Chess.ToFEN(state)
+    local rows = {}
+    for rank = 8, 1, -1 do
+        local row, empty = {}, 0
+        for file = 1, 8 do
+            local p = state.board[rank][file]
+            if p then
+                if empty > 0 then row[#row + 1] = tostring(empty); empty = 0 end
+                row[#row + 1] = p
+            else
+                empty = empty + 1
+            end
+        end
+        if empty > 0 then row[#row + 1] = tostring(empty) end
+        rows[#rows + 1] = table.concat(row)
+    end
+    local placement = table.concat(rows, "/")
+    local c = state.castling
+    local castling = (c.wK and "K" or "") .. (c.wQ and "Q" or "") .. (c.bK and "k" or "") .. (c.bQ and "q" or "")
+    if castling == "" then castling = "-" end
+    local ep = state.ep and sqName(state.ep.file, state.ep.rank) or "-"
+    return table.concat({ placement, state.turn, castling, ep, tostring(state.halfmove), tostring(state.fullmove) }, " ")
+end
+
+Chess.START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+function Chess.NewGame() return Chess.FromFEN(Chess.START_FEN) end
+
+-- ===================== HELPERS =====================
+
+local function isWhite(p) return p and p:match("%u") ~= nil end
+local function isBlack(p) return p and p:match("%l") ~= nil end
+local function sideOf(p) if isWhite(p) then return "w" elseif isBlack(p) then return "b" end return nil end
+local function onBoard(f, r) return f >= 1 and f <= 8 and r >= 1 and r <= 8 end
+
+local KNIGHT_OFFS = { {1,2},{2,1},{2,-1},{1,-2},{-1,-2},{-2,-1},{-2,1},{-1,2} }
+local KING_OFFS = { {1,0},{1,1},{0,1},{-1,1},{-1,0},{-1,-1},{0,-1},{1,-1} }
+local BISHOP_DIRS = { {1,1},{1,-1},{-1,1},{-1,-1} }
+local ROOK_DIRS = { {1,0},{-1,0},{0,1},{0,-1} }
+
+-- Is (file,rank) attacked by `bySide` ("w"/"b")? Pure attack-pattern check, no move list needed,
+-- so it is safe to call from inside move generation without recursing into it.
+local function isAttacked(board, file, rank, bySide)
+    local pawnDir = (bySide == "w") and -1 or 1 -- a white pawn attacking (file,rank) sits one rank BELOW it
+    for _, df in ipairs({ -1, 1 }) do
+        local pf, pr = file + df, rank + pawnDir
+        if onBoard(pf, pr) then
+            local p = board[pr][pf]
+            if p and sideOf(p) == bySide and p:upper() == "P" then return true end
+        end
+    end
+    for _, o in ipairs(KNIGHT_OFFS) do
+        local f, r = file + o[1], rank + o[2]
+        if onBoard(f, r) then
+            local p = board[r][f]
+            if p and sideOf(p) == bySide and p:upper() == "N" then return true end
+        end
+    end
+    for _, o in ipairs(KING_OFFS) do
+        local f, r = file + o[1], rank + o[2]
+        if onBoard(f, r) then
+            local p = board[r][f]
+            if p and sideOf(p) == bySide and p:upper() == "K" then return true end
+        end
+    end
+    for _, dirs in ipairs({ { BISHOP_DIRS, "BQ" }, { ROOK_DIRS, "RQ" } }) do
+        for _, d in ipairs(dirs[1]) do
+            local f, r = file + d[1], rank + d[2]
+            while onBoard(f, r) do
+                local p = board[r][f]
+                if p then
+                    if sideOf(p) == bySide and dirs[2]:find(p:upper(), 1, true) then return true end
+                    break
+                end
+                f, r = f + d[1], r + d[2]
+            end
+        end
+    end
+    return false
+end
+
+local function findKing(board, side)
+    local k = (side == "w") and "K" or "k"
+    for r = 1, 8 do
+        for f = 1, 8 do
+            if board[r][f] == k then return f, r end
+        end
+    end
+    return nil
+end
+
+local function opponent(side) return (side == "w") and "b" or "w" end
+
+-- ===================== MOVE GENERATION =====================
+-- A move: { fromF, fromR, toF, toR, piece, captured, promo, isEP, castle = "K"/"Q"/nil }
+
+local function cloneState(state)
+    local b = newEmptyBoard()
+    for r = 1, 8 do for f = 1, 8 do b[r][f] = state.board[r][f] end end
+    return {
+        board = b, turn = state.turn,
+        castling = { wK = state.castling.wK, wQ = state.castling.wQ, bK = state.castling.bK, bQ = state.castling.bQ },
+        ep = state.ep and { file = state.ep.file, rank = state.ep.rank } or nil,
+        halfmove = state.halfmove, fullmove = state.fullmove,
+    }
+end
+
+-- Applies a move to `state` IN PLACE. Returns nothing; clone first if you need the original.
+function Chess.ApplyMove(state, move)
+    local b = state.board
+    local mover = move.piece
+    b[move.fromR][move.fromF] = false
+    if move.isEP then
+        b[move.fromR][move.toF] = false -- captured pawn sits on the mover's rank, move's file
+    end
+    b[move.toR][move.toF] = move.promo or mover
+
+    if move.castle == "K" then
+        local r = move.fromR
+        b[r][6] = b[r][8]; b[r][8] = false
+    elseif move.castle == "Q" then
+        local r = move.fromR
+        b[r][4] = b[r][1]; b[r][1] = false
+    end
+
+    -- castling rights
+    local c = state.castling
+    if mover:upper() == "K" then
+        if mover == "K" then c.wK, c.wQ = false, false else c.bK, c.bQ = false, false end
+    end
+    local function clearRookRight(f, r)
+        if f == 1 and r == 1 then c.wQ = false
+        elseif f == 8 and r == 1 then c.wK = false
+        elseif f == 1 and r == 8 then c.bQ = false
+        elseif f == 8 and r == 8 then c.bK = false end
+    end
+    clearRookRight(move.fromF, move.fromR)
+    clearRookRight(move.toF, move.toR)
+
+    -- en passant target
+    if mover:upper() == "P" and math.abs(move.toR - move.fromR) == 2 then
+        state.ep = { file = move.fromF, rank = (move.fromR + move.toR) // 2 }
+    else
+        state.ep = nil
+    end
+
+    state.halfmove = (mover:upper() == "P" or move.captured) and 0 or (state.halfmove + 1)
+    if state.turn == "b" then state.fullmove = state.fullmove + 1 end
+    state.turn = opponent(state.turn)
+end
+
+-- All fully legal moves for state.turn (own-king-safety already filtered).
+function Chess.LegalMoves(state)
+    local board, side = state.board, state.turn
+    local moves = {}
+    local function add(m) moves[#moves + 1] = m end
+
+    for rank = 1, 8 do
+        for file = 1, 8 do
+            local p = board[rank][file]
+            if p and sideOf(p) == side then
+                local kind = p:upper()
+                if kind == "P" then
+                    local dir = (side == "w") and 1 or -1
+                    local startRank = (side == "w") and 2 or 7
+                    local lastRank = (side == "w") and 8 or 1
+                    local oneR = rank + dir
+                    if onBoard(file, oneR) and not board[oneR][file] then
+                        if oneR == lastRank then
+                            for _, promo in ipairs({ "Q", "R", "B", "N" }) do
+                                add({ fromF = file, fromR = rank, toF = file, toR = oneR, piece = p,
+                                    promo = (side == "w") and promo or promo:lower() })
+                            end
+                        else
+                            add({ fromF = file, fromR = rank, toF = file, toR = oneR, piece = p })
+                            local twoR = rank + 2 * dir
+                            if rank == startRank and not board[twoR][file] then
+                                add({ fromF = file, fromR = rank, toF = file, toR = twoR, piece = p })
+                            end
+                        end
+                    end
+                    for _, df in ipairs({ -1, 1 }) do
+                        local tf, tr = file + df, rank + dir
+                        if onBoard(tf, tr) then
+                            local target = board[tr][tf]
+                            if target and sideOf(target) ~= side then
+                                if tr == lastRank then
+                                    for _, promo in ipairs({ "Q", "R", "B", "N" }) do
+                                        add({ fromF = file, fromR = rank, toF = tf, toR = tr, piece = p, captured = target,
+                                            promo = (side == "w") and promo or promo:lower() })
+                                    end
+                                else
+                                    add({ fromF = file, fromR = rank, toF = tf, toR = tr, piece = p, captured = target })
+                                end
+                            elseif state.ep and state.ep.file == tf and state.ep.rank == tr then
+                                add({ fromF = file, fromR = rank, toF = tf, toR = tr, piece = p, captured = true, isEP = true })
+                            end
+                        end
+                    end
+                elseif kind == "N" then
+                    for _, o in ipairs(KNIGHT_OFFS) do
+                        local tf, tr = file + o[1], rank + o[2]
+                        if onBoard(tf, tr) then
+                            local target = board[tr][tf]
+                            if not target or sideOf(target) ~= side then
+                                add({ fromF = file, fromR = rank, toF = tf, toR = tr, piece = p, captured = target or nil })
+                            end
+                        end
+                    end
+                elseif kind == "K" then
+                    for _, o in ipairs(KING_OFFS) do
+                        local tf, tr = file + o[1], rank + o[2]
+                        if onBoard(tf, tr) then
+                            local target = board[tr][tf]
+                            if not target or sideOf(target) ~= side then
+                                add({ fromF = file, fromR = rank, toF = tf, toR = tr, piece = p, captured = target or nil })
+                            end
+                        end
+                    end
+                    -- castling
+                    local homeRank = (side == "w") and 1 or 8
+                    if rank == homeRank and file == 5 and not isAttacked(board, 5, homeRank, opponent(side)) then
+                        local kRight = (side == "w") and state.castling.wK or state.castling.bK
+                        local qRight = (side == "w") and state.castling.wQ or state.castling.bQ
+                        if kRight and not board[homeRank][6] and not board[homeRank][7]
+                            and not isAttacked(board, 6, homeRank, opponent(side))
+                            and not isAttacked(board, 7, homeRank, opponent(side)) then
+                            add({ fromF = 5, fromR = homeRank, toF = 7, toR = homeRank, piece = p, castle = "K" })
+                        end
+                        if qRight and not board[homeRank][4] and not board[homeRank][3] and not board[homeRank][2]
+                            and not isAttacked(board, 4, homeRank, opponent(side))
+                            and not isAttacked(board, 3, homeRank, opponent(side)) then
+                            add({ fromF = 5, fromR = homeRank, toF = 3, toR = homeRank, piece = p, castle = "Q" })
+                        end
+                    end
+                else -- B, R, Q
+                    local dirs = (kind == "B") and BISHOP_DIRS or (kind == "R") and ROOK_DIRS or nil
+                    local dirLists = dirs and { dirs } or { BISHOP_DIRS, ROOK_DIRS }
+                    for _, list in ipairs(dirLists) do
+                        for _, d in ipairs(list) do
+                            local tf, tr = file + d[1], rank + d[2]
+                            while onBoard(tf, tr) do
+                                local target = board[tr][tf]
+                                if not target then
+                                    add({ fromF = file, fromR = rank, toF = tf, toR = tr, piece = p })
+                                else
+                                    if sideOf(target) ~= side then
+                                        add({ fromF = file, fromR = rank, toF = tf, toR = tr, piece = p, captured = target })
+                                    end
+                                    break
+                                end
+                                tf, tr = tf + d[1], tr + d[2]
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    -- filter out moves that leave the mover's own king in check
+    local legal = {}
+    for _, m in ipairs(moves) do
+        local copy = cloneState(state)
+        Chess.ApplyMove(copy, m)
+        local kf, kr = findKing(copy.board, side)
+        if not (kf and isAttacked(copy.board, kf, kr, opponent(side))) then
+            legal[#legal + 1] = m
+        end
+    end
+    return legal
+end
+
+function Chess.IsCheck(state, side)
+    side = side or state.turn
+    local kf, kr = findKing(state.board, side)
+    return kf ~= nil and isAttacked(state.board, kf, kr, opponent(side))
+end
+
+-- "checkmate" | "stalemate" | nil (game continues)
+function Chess.GameOverReason(state, legalMoves)
+    legalMoves = legalMoves or Chess.LegalMoves(state)
+    if #legalMoves > 0 then return nil end
+    if Chess.IsCheck(state) then return "checkmate" end
+    return "stalemate"
+end
+
+function Chess.MoveToUCI(m)
+    local s = sqName(m.fromF, m.fromR) .. sqName(m.toF, m.toR)
+    if m.promo then s = s .. m.promo:lower() end
+    return s
+end
+
+-- SAN-ish (sufficient for a UI label, not fully disambiguated against other equally-moving pieces)
+function Chess.MoveToSAN(state, m, legalMoves)
+    if m.castle == "K" then return "O-O" end
+    if m.castle == "Q" then return "O-O-O" end
+    local kind = m.piece:upper()
+    local capture = m.captured and true or false
+    local dest = sqName(m.toF, m.toR)
+    if kind == "P" then
+        local s = capture and (FILES:sub(m.fromF, m.fromF) .. "x" .. dest) or dest
+        if m.promo then s = s .. "=" .. m.promo:upper() end
+        return s
+    end
+    return kind .. (capture and "x" or "") .. dest
+end
+
+-- Parses a SAN-ish string ("e4", "Nxc2+", "exd5", "O-O-O", "e8=Q") against the legal moves of
+-- `state` and returns the matching move (or nil, reason). Used to replay a game's own on-screen
+-- move list through this engine instead of needing that game's board-state remotes at all.
+function Chess.MoveFromSAN(state, text)
+    local body = tostring(text):gsub("[%+#!%?]", "") -- strip check/mate/annotation marks
+    if body == "O-O" or body == "O-O+" then body = "O-O" end
+    if body == "O-O" then
+        for _, m in ipairs(Chess.LegalMoves(state)) do if m.castle == "K" then return m end end
+        return nil, "no legal kingside castle for " .. tostring(text)
+    end
+    if body == "O-O-O" then
+        for _, m in ipairs(Chess.LegalMoves(state)) do if m.castle == "Q" then return m end end
+        return nil, "no legal queenside castle for " .. tostring(text)
+    end
+
+    local piece = body:match("^[KQRBN]")
+    local rest = piece and body:sub(2) or body
+    local promo = rest:match("=([QRBNqrbn])$")
+    if promo then rest = rest:sub(1, -3) end
+    rest = rest:gsub("x", "")
+    if #rest < 2 then return nil, "could not parse \"" .. tostring(text) .. "\"" end
+    local dest = rest:sub(-2)
+    local disambig = rest:sub(1, -3)
+    local destFile, destRank = FILES:find(dest:sub(1, 1)), tonumber(dest:sub(2, 2))
+    if not (destFile and destRank) then return nil, "bad destination square in \"" .. tostring(text) .. "\"" end
+    local disFile = disambig:match("[a-h]")
+    disFile = disFile and FILES:find(disFile) or nil
+    local disRank = tonumber(disambig:match("%d"))
+
+    local wantKind = piece or "P"
+    local candidates = {}
+    for _, m in ipairs(Chess.LegalMoves(state)) do
+        if not m.castle and m.piece:upper() == wantKind and m.toF == destFile and m.toR == destRank
+            and (not disFile or m.fromF == disFile) and (not disRank or m.fromR == disRank)
+            and ((promo ~= nil) == (m.promo ~= nil))
+            and (not promo or m.promo:upper() == promo:upper()) then
+            candidates[#candidates + 1] = m
+        end
+    end
+    if #candidates == 1 then return candidates[1] end
+    if #candidates == 0 then return nil, "no legal move matches \"" .. tostring(text) .. "\"" end
+    return nil, "\"" .. tostring(text) .. "\" is ambiguous between " .. #candidates .. " legal moves (unexpected for valid SAN)"
+end
+
+-- Replays a list of SAN strings (e.g. a game's own move-list panel, in order) from `state` onward.
+-- Returns the resulting state, or nil plus which move (1-based) and why it failed to apply.
+function Chess.ReplaySAN(state, sanList)
+    local cur = cloneState(state)
+    for i, text in ipairs(sanList) do
+        local m, err = Chess.MoveFromSAN(cur, text)
+        if not m then return nil, i, err end
+        Chess.ApplyMove(cur, m)
+    end
+    return cur
+end
+
+-- ===================== EVALUATION =====================
+
+local PIECE_VALUE = { P = 100, N = 320, B = 330, R = 500, Q = 900, K = 0 }
+-- Small positional nudge: pawns worth more as they advance, knights/bishops worth a little more centralised.
+local PAWN_ADV = 6   -- per rank advanced toward promotion
+local CENTER_BONUS = { [3]=4,[4]=10,[5]=10,[6]=4 } -- by file/rank index 1..8, center files/ranks get a bonus
+
+local function pieceSquareBonus(kind, file, rank, side)
+    local advRank = (side == "w") and (rank - 2) or (7 - rank)
+    local bonus = (CENTER_BONUS[file] or 0) + (CENTER_BONUS[rank] or 0)
+    if kind == "P" then bonus = bonus + math.max(0, advRank) * PAWN_ADV end
+    return bonus
+end
+
+-- Material + light positional eval, from White's point of view (centipawns).
+function Chess.Evaluate(state)
+    local score = 0
+    for rank = 1, 8 do
+        for file = 1, 8 do
+            local p = state.board[rank][file]
+            if p then
+                local kind = p:upper()
+                local value = PIECE_VALUE[kind] + pieceSquareBonus(kind, file, rank, sideOf(p))
+                score = score + ((sideOf(p) == "w") and value or -value)
+            end
+        end
+    end
+    return score
+end
+
+-- ===================== SEARCH =====================
+-- Negamax + alpha-beta. `budget` (optional) = { deadline = os.clock() + seconds, nodes = 0 }.
+-- Returns bestMove (or nil if none), score (centipawns, from the side-to-move's perspective), nodeCount.
+
+local MATE_SCORE = 1000000
+
+local function negamax(state, depth, alpha, beta, budget)
+    budget.nodes = budget.nodes + 1
+    if budget.nodes % (budget.yieldEvery or 2048) == 0 then
+        if budget.deadline and os.clock() > budget.deadline then budget.timedOut = true end
+        -- optional hook so a caller running inside a game engine (e.g. Roblox's task.wait) can give
+        -- other work a turn during a deep search; this file stays runnable with no such caller at all
+        if budget.yieldFn then budget.yieldFn() end
+    end
+
+    local moves = Chess.LegalMoves(state)
+    if #moves == 0 then
+        if Chess.IsCheck(state) then return -MATE_SCORE - depth, nil, {} end -- prefer the FASTEST mate
+        return 0, nil, {} -- stalemate
+    end
+    if depth == 0 or budget.timedOut then
+        local e = Chess.Evaluate(state)
+        return (state.turn == "w") and e or -e, nil, {}
+    end
+
+    -- cheap move ordering: captures first, so alpha-beta prunes more
+    table.sort(moves, function(a, b)
+        local av = a.captured and (PIECE_VALUE[(type(a.captured)=="string" and a.captured or "P"):upper()] or 100) or 0
+        local bv = b.captured and (PIECE_VALUE[(type(b.captured)=="string" and b.captured or "P"):upper()] or 100) or 0
+        return av > bv
+    end)
+
+    -- bestPV is this node's move followed by whatever line the chosen child already returned as
+    -- ITS best continuation, so the root ends up holding the whole predicted line the real search
+    -- actually walked, not a separate guessed re-search
+    local bestMove, bestScore, bestPV = nil, -math.huge, {}
+    for _, m in ipairs(moves) do
+        local next = cloneState(state)
+        Chess.ApplyMove(next, m)
+        local rawScore, _, childPV = negamax(next, depth - 1, -beta, -alpha, budget)
+        local score = -rawScore
+        if score > bestScore then
+            bestScore, bestMove = score, m
+            bestPV = { m }
+            for _, cm in ipairs(childPV) do bestPV[#bestPV + 1] = cm end
+        end
+        if bestScore > alpha then alpha = bestScore end
+        if alpha >= beta or budget.timedOut then break end
+    end
+    return bestScore, bestMove, bestPV
+end
+
+-- Iterative deepening from depth 1 to maxDepth, stopping early if timeSeconds elapses.
+-- `yieldFn`, if given, is called every `yieldEvery` (default 2048) nodes -- pass task.wait in Roblox
+-- so a deep search can't freeze the game's frame; leave both nil to run this file standalone.
+-- Returns the best move found, its score, the deepest depth completed, node count, and the
+-- predicted line (an array of moves starting with bestMove) -- how many moves ahead it actually
+-- looked, read straight off the real search rather than a separate guessed continuation.
+function Chess.Search(state, maxDepth, timeSeconds, yieldFn, yieldEvery)
+    local budget = { nodes = 0, deadline = timeSeconds and (os.clock() + timeSeconds) or nil, yieldFn = yieldFn, yieldEvery = yieldEvery }
+    local bestMove, bestScore, completedDepth, bestPV = nil, 0, 0, {}
+    for depth = 1, (maxDepth or 4) do
+        local score, move, pv = negamax(state, depth, -math.huge, math.huge, budget)
+        if move then bestMove, bestScore, completedDepth, bestPV = move, score, depth, pv end
+        if budget.timedOut then break end
+    end
+    return bestMove, bestScore, completedDepth, budget.nodes, bestPV
+end
+
+-- The first four FEN fields (board, side to move, castling rights, en-passant square) with the
+-- halfmove/fullmove counters stripped, so two move orders that transpose into the same position
+-- share one opening-book entry.
+function Chess.PositionKey(state)
+    local fen = Chess.ToFEN(state)
+    local board, turn, castle, ep = fen:match("^(%S+) (%S+) (%S+) (%S+)")
+    return board .. " " .. turn .. " " .. castle .. " " .. ep
+end
+
+Chess._internal = { isAttacked = isAttacked, cloneState = cloneState, findKing = findKing }
+
+return Chess
+end)()
+
+-- Opening book: well-known theory (Ruy Lopez, Italian, Sicilian, French, Caro-Kann, Queen's
+-- Gambit, King's/Queen's Indian, English and more), keyed by Chess.PositionKey so a transposed
+-- move order still finds its book continuation. Generated by replaying each line's real moves
+-- through this same engine (texlua, offline) -- every entry is a move Chess.MoveFromSAN already
+-- confirmed legal in that exact position, not typed in by hand.
+local OpeningBook = {
+    ["r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/2P2N2/PP1P1PPP/RNBQK2R b KQkq -"] = "Nf6",
+    ["r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq -"] = "c3",
+    ["r1bqkb1r/1ppp1ppp/p1n2n2/4p3/B3P3/5N2/PPPP1PPP/RNBQK2R w KQkq -"] = "O-O",
+    ["r1bqkb1r/pp1ppppp/2n2n2/8/3NP3/2N5/PPP2PPP/R1BQKB1R b KQkq -"] = "d6",
+    ["r1bqkb1r/pp1ppppp/2n2n2/8/3NP3/8/PPP2PPP/RNBQKB1R w KQkq -"] = "Nc3",
+    ["r1bqkb1r/pppp1ppp/2n2n2/4p3/4P3/2N2N2/PPPP1PPP/R1BQKB1R w KQkq -"] = "Bb5",
+    ["r1bqkbnr/1ppp1ppp/p1n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R w KQkq -"] = "Ba4",
+    ["r1bqkbnr/1ppp1ppp/p1n5/4p3/B3P3/5N2/PPPP1PPP/RNBQK2R b KQkq -"] = "Nf6",
+    ["r1bqkbnr/pp1ppppp/2n5/2p5/3PP3/5N2/PPP2PPP/RNBQKB1R b KQkq d3"] = "cxd4",
+    ["r1bqkbnr/pp1ppppp/2n5/2p5/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq -"] = "d4",
+    ["r1bqkbnr/pp1ppppp/2n5/8/3NP3/8/PPP2PPP/RNBQKB1R b KQkq -"] = "Nf6",
+    ["r1bqkbnr/pp1ppppp/2n5/8/3pP3/5N2/PPP2PPP/RNBQKB1R w KQkq -"] = "Nxd4",
+    ["r1bqkbnr/pppp1ppp/2n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R b KQkq -"] = "a6",
+    ["r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b KQkq -"] = "Bc5",
+    ["r1bqkbnr/pppp1ppp/2n5/4p3/3PP3/5N2/PPP2PPP/RNBQKB1R b KQkq d3"] = "exd4",
+    ["r1bqkbnr/pppp1ppp/2n5/4p3/4P3/2N2N2/PPPP1PPP/R1BQKB1R b KQkq -"] = "Nf6",
+    ["r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq -"] = "Bb5",
+    ["r1bqkbnr/pppp1ppp/2n5/8/3pP3/5N2/PPP2PPP/RNBQKB1R w KQkq -"] = "Nxd4",
+    ["rnb1kbnr/ppp1pppp/8/3q4/8/2N5/PPPP1PPP/R1BQKBNR b KQkq -"] = "Qa5",
+    ["rnb1kbnr/ppp1pppp/8/3q4/8/8/PPPP1PPP/RNBQKBNR w KQkq -"] = "Nc3",
+    ["rnbqk1nr/ppppppbp/6p1/8/3PP3/2N5/PPP2PPP/R1BQKBNR b KQkq -"] = "d6",
+    ["rnbqk1nr/ppppppbp/6p1/8/3PP3/8/PPP2PPP/RNBQKBNR w KQkq -"] = "Nc3",
+    ["rnbqk2r/ppppppbp/5np1/8/2PP4/2N5/PP2PPPP/R1BQKBNR w KQkq -"] = "e4",
+    ["rnbqk2r/ppppppbp/5np1/8/2PPP3/2N5/PP3PPP/R1BQKBNR b KQkq e3"] = "d6",
+    ["rnbqkb1r/pp1ppppp/5n2/2p5/2P5/5N2/PP1PPPPP/RNBQKB1R w KQkq -"] = "Nc3",
+    ["rnbqkb1r/pp1ppppp/5n2/2p5/2PP4/8/PP2PPPP/RNBQKBNR w KQkq c6"] = "d5",
+    ["rnbqkb1r/pp1ppppp/5n2/2pP4/2P5/8/PP2PPPP/RNBQKBNR b KQkq -"] = "e6",
+    ["rnbqkb1r/pp2pppp/2p2n2/3p4/2PP4/5N2/PP2PPPP/RNBQKB1R w KQkq -"] = "Nc3",
+    ["rnbqkb1r/pp2pppp/3p1n2/8/3NP3/2N5/PPP2PPP/R1BQKB1R b KQkq -"] = "a6",
+    ["rnbqkb1r/pp2pppp/3p1n2/8/3NP3/8/PPP2PPP/RNBQKB1R w KQkq -"] = "Nc3",
+    ["rnbqkb1r/ppp1pp1p/3p1np1/8/3PP3/2N5/PPP1BPPP/R1BQK1NR b KQkq -"] = "Bg7",
+    ["rnbqkb1r/ppp1pp1p/3p1np1/8/3PP3/2N5/PPP2PPP/R1BQKBNR w KQkq -"] = "Be2",
+    ["rnbqkb1r/ppp1pppp/3p1n2/8/3PP3/2N5/PPP2PPP/R1BQKBNR b KQkq -"] = "g6",
+    ["rnbqkb1r/ppp1pppp/3p1n2/8/3PP3/8/PPP2PPP/RNBQKBNR w KQkq -"] = "Nc3",
+    ["rnbqkb1r/ppp1pppp/5n2/3p4/3P4/5N2/PPP1PPPP/RNBQKB1R w KQkq -"] = "Bf4",
+    ["rnbqkb1r/ppp2ppp/3p1n2/4N3/4P3/8/PPPP1PPP/RNBQKB1R w KQkq -"] = "Nf3",
+    ["rnbqkb1r/ppp2ppp/3p1n2/8/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq -"] = "Nxe4",
+    ["rnbqkb1r/ppp2ppp/4pn2/3p4/2PP4/2N5/PP2PPPP/R1BQKBNR w KQkq -"] = "Bg5",
+    ["rnbqkb1r/ppp2ppp/4pn2/3p4/2PP4/6P1/PP2PP1P/RNBQKBNR w KQkq d6"] = "Bg2",
+    ["rnbqkb1r/pppp1ppp/4pn2/8/2PP4/2N5/PP2PPPP/R1BQKBNR b KQkq -"] = "Bb4",
+    ["rnbqkb1r/pppp1ppp/4pn2/8/2PP4/5N2/PP2PPPP/RNBQKB1R b KQkq -"] = "b6",
+    ["rnbqkb1r/pppp1ppp/4pn2/8/2PP4/6P1/PP2PP1P/RNBQKBNR b KQkq -"] = "d5",
+    ["rnbqkb1r/pppp1ppp/4pn2/8/2PP4/8/PP2PPPP/RNBQKBNR w KQkq -"] = "Nc3",
+    ["rnbqkb1r/pppp1ppp/5n2/4N3/4P3/8/PPPP1PPP/RNBQKB1R b KQkq -"] = "d6",
+    ["rnbqkb1r/pppp1ppp/5n2/4p3/2P5/2N5/PP1PPPPP/R1BQKBNR w KQkq -"] = "Nf3",
+    ["rnbqkb1r/pppp1ppp/5n2/4p3/4P3/2N5/PPPP1PPP/R1BQKBNR w KQkq -"] = "Bc4",
+    ["rnbqkb1r/pppp1ppp/5n2/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq -"] = "Nxe5",
+    ["rnbqkb1r/ppppp1pp/5n2/5p2/3P4/6P1/PPP1PP1P/RNBQKBNR w KQkq -"] = "Bg2",
+    ["rnbqkb1r/pppppp1p/5np1/8/2PP4/2N5/PP2PPPP/R1BQKBNR b KQkq -"] = "Bg7",
+    ["rnbqkb1r/pppppp1p/5np1/8/2PP4/8/PP2PPPP/RNBQKBNR w KQkq -"] = "Nc3",
+    ["rnbqkb1r/pppppppp/5n2/4P3/8/8/PPPP1PPP/RNBQKBNR b KQkq -"] = "Nd5",
+    ["rnbqkb1r/pppppppp/5n2/8/2PP4/8/PP2PPPP/RNBQKBNR b KQkq c3"] = "g6",
+    ["rnbqkb1r/pppppppp/5n2/8/3P4/8/PPP1PPPP/RNBQKBNR w KQkq -"] = "c4",
+    ["rnbqkb1r/pppppppp/5n2/8/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -"] = "e5",
+    ["rnbqkb1r/pppppppp/8/3nP3/3P4/8/PPP2PPP/RNBQKBNR b KQkq d3"] = "d6",
+    ["rnbqkb1r/pppppppp/8/3nP3/8/8/PPPP1PPP/RNBQKBNR w KQkq -"] = "d4",
+    ["rnbqkbnr/pp1ppppp/2p5/8/3PP3/8/PPP2PPP/RNBQKBNR b KQkq d3"] = "d5",
+    ["rnbqkbnr/pp1ppppp/2p5/8/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -"] = "d4",
+    ["rnbqkbnr/pp1ppppp/8/2p5/2P5/5N2/PP1PPPPP/RNBQKB1R b KQkq -"] = "Nf6",
+    ["rnbqkbnr/pp1ppppp/8/2p5/2P5/8/PP1PPPPP/RNBQKBNR w KQkq c6"] = "Nf3",
+    ["rnbqkbnr/pp1ppppp/8/2p5/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq -"] = "d6",
+    ["rnbqkbnr/pp1ppppp/8/2p5/4P3/8/PPPP1PPP/RNBQKBNR w KQkq c6"] = "Nf3",
+    ["rnbqkbnr/pp2pppp/2p5/3p4/2PP4/5N2/PP2PPPP/RNBQKB1R b KQkq -"] = "Nf6",
+    ["rnbqkbnr/pp2pppp/2p5/3p4/2PP4/8/PP2PPPP/RNBQKBNR w KQkq -"] = "Nf3",
+    ["rnbqkbnr/pp2pppp/2p5/3p4/3PP3/2N5/PPP2PPP/R1BQKBNR b KQkq -"] = "dxe4",
+    ["rnbqkbnr/pp2pppp/2p5/3p4/3PP3/8/PPP2PPP/RNBQKBNR w KQkq d6"] = "Nc3",
+    ["rnbqkbnr/pp2pppp/2p5/8/3PN3/8/PPP2PPP/R1BQKBNR b KQkq -"] = "Bf5",
+    ["rnbqkbnr/pp2pppp/2p5/8/3Pp3/2N5/PPP2PPP/R1BQKBNR w KQkq -"] = "Nxe4",
+    ["rnbqkbnr/pp2pppp/3p4/2p5/3PP3/5N2/PPP2PPP/RNBQKB1R b KQkq d3"] = "cxd4",
+    ["rnbqkbnr/pp2pppp/3p4/2p5/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq -"] = "d4",
+    ["rnbqkbnr/pp2pppp/3p4/8/3NP3/8/PPP2PPP/RNBQKB1R b KQkq -"] = "Nf6",
+    ["rnbqkbnr/pp2pppp/3p4/8/3pP3/5N2/PPP2PPP/RNBQKB1R w KQkq -"] = "Nxd4",
+    ["rnbqkbnr/pp3ppp/4p3/2ppP3/3P4/8/PPP2PPP/RNBQKBNR w KQkq c6"] = "c3",
+    ["rnbqkbnr/ppp1pppp/3p4/8/3PP3/8/PPP2PPP/RNBQKBNR b KQkq d3"] = "Nf6",
+    ["rnbqkbnr/ppp1pppp/3p4/8/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -"] = "d4",
+    ["rnbqkbnr/ppp1pppp/8/3P4/8/8/PPPP1PPP/RNBQKBNR b KQkq -"] = "Qxd5",
+    ["rnbqkbnr/ppp1pppp/8/3p4/2PP4/8/PP2PPPP/RNBQKBNR b KQkq c3"] = "e6",
+    ["rnbqkbnr/ppp1pppp/8/3p4/3P4/5N2/PPP1PPPP/RNBQKB1R b KQkq -"] = "Nf6",
+    ["rnbqkbnr/ppp1pppp/8/3p4/3P4/8/PPP1PPPP/RNBQKBNR w KQkq d6"] = "c4",
+    ["rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq d6"] = "exd5",
+    ["rnbqkbnr/ppp1pppp/8/3p4/5P2/8/PPPPP1PP/RNBQKBNR w KQkq d6"] = "Nf3",
+    ["rnbqkbnr/ppp1pppp/8/3p4/8/5N2/PPPPPPPP/RNBQKB1R w KQkq d6"] = "c4",
+    ["rnbqkbnr/ppp1pppp/8/8/2pP4/5N2/PP2PPPP/RNBQKB1R b KQkq -"] = "Nf6",
+    ["rnbqkbnr/ppp1pppp/8/8/2pP4/8/PP2PPPP/RNBQKBNR w KQkq -"] = "Nf3",
+    ["rnbqkbnr/ppp2ppp/4p3/3p4/2PP4/2N5/PP2PPPP/R1BQKBNR b KQkq -"] = "Nf6",
+    ["rnbqkbnr/ppp2ppp/4p3/3p4/2PP4/8/PP2PPPP/RNBQKBNR w KQkq -"] = "Nc3",
+    ["rnbqkbnr/ppp2ppp/4p3/3p4/3PP3/2N5/PPP2PPP/R1BQKBNR b KQkq -"] = "Bb4",
+    ["rnbqkbnr/ppp2ppp/4p3/3p4/3PP3/8/PPP2PPP/RNBQKBNR w KQkq d6"] = "Nc3",
+    ["rnbqkbnr/ppp2ppp/4p3/3pP3/3P4/8/PPP2PPP/RNBQKBNR b KQkq -"] = "c5",
+    ["rnbqkbnr/pppp1ppp/4p3/8/3PP3/8/PPP2PPP/RNBQKBNR b KQkq d3"] = "d5",
+    ["rnbqkbnr/pppp1ppp/4p3/8/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -"] = "d4",
+    ["rnbqkbnr/pppp1ppp/8/4p3/2P5/2N5/PP1PPPPP/R1BQKBNR b KQkq -"] = "Nf6",
+    ["rnbqkbnr/pppp1ppp/8/4p3/2P5/8/PP1PPPPP/RNBQKBNR w KQkq e6"] = "Nc3",
+    ["rnbqkbnr/pppp1ppp/8/4p3/4P3/2N5/PPPP1PPP/R1BQKBNR b KQkq -"] = "Nf6",
+    ["rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq -"] = "Nc6",
+    ["rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq e6"] = "Nf3",
+    ["rnbqkbnr/pppp1ppp/8/4p3/4PP2/8/PPPP2PP/RNBQKBNR b KQkq f3"] = "exf4",
+    ["rnbqkbnr/pppp1ppp/8/8/4Pp2/8/PPPP2PP/RNBQKBNR w KQkq -"] = "Nf3",
+    ["rnbqkbnr/ppppp1pp/8/5p2/3P4/6P1/PPP1PP1P/RNBQKBNR b KQkq -"] = "Nf6",
+    ["rnbqkbnr/ppppp1pp/8/5p2/3P4/8/PPP1PPPP/RNBQKBNR w KQkq f6"] = "g3",
+    ["rnbqkbnr/pppppp1p/6p1/8/3PP3/8/PPP2PPP/RNBQKBNR b KQkq d3"] = "Bg7",
+    ["rnbqkbnr/pppppp1p/6p1/8/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -"] = "d4",
+    ["rnbqkbnr/pppppppp/8/8/2P5/8/PP1PPPPP/RNBQKBNR b KQkq c3"] = "e5",
+    ["rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq d3"] = "d5",
+    ["rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3"] = "e5",
+    ["rnbqkbnr/pppppppp/8/8/5P2/8/PPPPP1PP/RNBQKBNR b KQkq f3"] = "d5",
+    ["rnbqkbnr/pppppppp/8/8/8/5N2/PPPPPPPP/RNBQKB1R b KQkq -"] = "d5",
+    ["rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -"] = "e4",
+}
+
 -- ===================== GUI SETUP =====================
 local gui = Instance.new("ScreenGui")
 gui.Name = "EggzyHub"
@@ -3968,6 +4637,133 @@ local refreshBossList = function() end
 -- Config.Game ends up as the matched key ("shindo", "mm2"), or "unknown" when nothing matches. getgenv().EggzyGame = "<key>" forces a game.
 -- Shindo Life and MM2 are the only games with page rules: in MM2 the Shindo-only pages (Auto: mentor/grind/rank up, Scrolls, Spinner, Misc: Rell farm etc.)
 -- are hidden from the sidebar (still built, only their buttons are hidden). Home, Player and ESP stay. In an unknown game nothing is hidden.
+-- Chess: a standalone engine (board + legal moves + search) wired to a manual FEN/move board by default.
+-- UNSET: per-game adapters that read a specific Roblox chess game's board and submit its moves.
+-- Each adapter needs, from a WrenchSpyLite capture of that game: the remote (and argument shape) it
+-- fires to submit a move, and where the live board state comes from (a remote event payload, or
+-- Instances under Workspace/PlayerGui to read directly). Until one exists here, Auto-Play stays off
+-- and the page works as a manual analysis board: paste a FEN or play moves by hand, get the best move.
+Config.Chess = {
+    Depth = 3,        -- search plies; higher is slower (board in the last line is plain Luau, no native calls)
+    TimeBudget = 2,    -- seconds per search before it returns its best move so far
+    AutoCopyMove = false,
+    AutoSync = true,   -- on by default: once a game adapter is detected, the board follows that game's moves on its own
+    ESPDepth = 3, ESPTimeBudget = 1.5, -- fixed search budget for Best Play ESP (no sliders on this page anymore)
+    BestPlayESP = false,
+    Adapters = {
+        -- CAPTURED from a live RoChess game (2026-12-05): PlayerGui.ChessUI.Root.RightCard.Moves.MoveList
+        -- holds Frame children named Row1, Row2, ... each with Num ("N."), Ply(2N-1) and Ply(2N)
+        -- TextButtons; a Ply's .Text is plain SAN ("e4", "Nxc2+", "O-O-O", with no icon/child split).
+        -- Verified by replaying a real 25-ply RoChess game through Chess.ReplaySAN with no mismatches.
+        rochess = {
+            name = "RoChess",
+            Detect = function()
+                local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+                return pg ~= nil and pg:FindFirstChild("ChessUI") ~= nil
+            end,
+            -- Returns a Chess state built from the move list, or nil plus a reason (panel missing, or a
+            -- move the parser could not resolve -- which also means something is unaccounted for, so
+            -- this never guesses: it stops at the first move it cannot match and says which one).
+            ReadBoard = function()
+                local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+                local moveList = pg and pg:FindFirstChild("ChessUI") and pg.ChessUI:FindFirstChild("Root")
+                    and pg.ChessUI.Root:FindFirstChild("RightCard") and pg.ChessUI.Root.RightCard:FindFirstChild("Moves")
+                    and pg.ChessUI.Root.RightCard.Moves:FindFirstChild("MoveList")
+                if not moveList then return nil, "Moves.MoveList not found (not in a RoChess game?)" end
+                local rows = {}
+                for _, child in ipairs(moveList:GetChildren()) do
+                    local n = child.Name:match("^Row(%d+)$")
+                    if n and child:IsA("Frame") then rows[#rows + 1] = { n = tonumber(n), inst = child } end
+                end
+                table.sort(rows, function(a, b) return a.n < b.n end)
+                local sanList = {}
+                for _, row in ipairs(rows) do
+                    local ply1 = row.inst:FindFirstChild("Ply" .. tostring(2 * row.n - 1))
+                    local ply2 = row.inst:FindFirstChild("Ply" .. tostring(2 * row.n))
+                    if ply1 and ply1.Text ~= "" then sanList[#sanList + 1] = ply1.Text end
+                    if ply2 and ply2.Text ~= "" then sanList[#sanList + 1] = ply2.Text end
+                end
+                local resultState, failAt, err = Chess.ReplaySAN(Chess.NewGame(), sanList)
+                if not resultState then
+                    return nil, string.format("move %d (\"%s\") did not replay: %s", failAt, tostring(sanList[failAt]), tostring(err))
+                end
+                return resultState
+            end,
+            -- UNSET for RoChess specifically: RoChessMoveFinder.lua was run across a few different
+            -- chess games at once, and none of the captures were labeled with which game they came
+            -- from, so none of them is wired here as RoChess's own SendMove until that's confirmed --
+            -- see the uci_string / index_pair adapters below for what those captures DID turn into.
+            SendMove = nil,
+            -- UNSET: no capture yet of RoChess's own board-square GUI objects, so Best Play ESP can't
+            -- draw its yellow outline directly on the real in-game board for this adapter -- it falls
+            -- back to the hub's own mini-board only. Run RoChessBoardFinder.lua in a live RoChess game
+            -- and send back the dump to fill this in: GetSquareGui = function(rank, file) return <the
+            -- real square's GuiObject> end, where rank 1-8 = ranks 1-8 and file 1-8 = files a-h.
+            GetSquareGui = nil,
+            -- UNSET: nothing has been captured yet that tells us which side YOU are in RoChess
+            -- (checked: LocalPlayer.Team/TeamColor and GetAttributes came back empty in your capture).
+            -- Returns "w", "b", or nil (unknown) once it exists. Until then the board stays
+            -- White-at-bottom and status text says "White/Black to move", not "your move".
+            PlayerColor = nil,
+        },
+
+        -- CAPTURED (2026-12-05) via RoChessMoveFinder.lua in one of a few chess games tested: a move
+        -- is submitted as a plain UCI string straight to a remote, then an empty "Here" call fires
+        -- right after (kept, since that's exactly what the real client did -- could be a presence/
+        -- anti-AFK ping, harmless to send either way). Matches Chess.MoveToUCI's own output exactly,
+        -- so no guessed encoding is involved here at all.
+        uci_string = {
+            name = "Shared.Remotes.Match.Move (plain UCI string)",
+            Detect = function()
+                local shared = ReplicatedStorage:FindFirstChild("Shared")
+                local remotes = shared and shared:FindFirstChild("Remotes")
+                local match = remotes and remotes:FindFirstChild("Match")
+                return match ~= nil and match:FindFirstChild("Move") ~= nil
+            end,
+            -- UNSET: only the move-submission remote was captured for this game, not a way to read
+            -- its board, so auto-sync won't follow this game's position yet -- Auto Move/ESP still
+            -- need a manually-entered or otherwise-synced board here until ReadBoard is captured too.
+            ReadBoard = nil,
+            SendMove = function(move)
+                local shared = ReplicatedStorage:FindFirstChild("Shared")
+                shared.Remotes.Match.Move:FireServer(Chess.MoveToUCI(move))
+                local here = shared.Remotes.Match:FindFirstChild("Here")
+                if here then here:FireServer() end
+            end,
+            GetSquareGui = nil,
+            PlayerColor = nil,
+        },
+
+        -- CAPTURED (2026-12-05) via RoChessMoveFinder.lua in another of those chess games: a move is
+        -- submitted as {think=<seconds>, promo=<0 or a promotion code>, to=<square index>, from=<square
+        -- index>} on ReplicatedStorage.ChessRemotes.Action. The capture never said which move produced
+        -- from=13/to=29, and asked directly, the answer didn't confirm it either -- so this uses the
+        -- most standard 0-indexed convention (a1=0, counting file 0-7 across a rank before moving up
+        -- to the next rank, so index = (rank-1)*8 + (file-1)) as an EXPLICIT ASSUMPTION, not a capture.
+        -- Logs the square numbers and the SAN it believes it's sending every time it fires, so the
+        -- first real move through this adapter is easy to cross-check against what the game actually
+        -- shows -- if the opponent/board ends up with the wrong move, the fix is almost certainly
+        -- swapping this for a1=0-counting-by-rank-first, or flipping which end (a1 vs a8) is 0.
+        index_pair = {
+            name = "ChessRemotes.Action (from/to square index)",
+            Detect = function()
+                local cr = ReplicatedStorage:FindFirstChild("ChessRemotes")
+                return cr ~= nil and cr:FindFirstChild("Action") ~= nil
+            end,
+            ReadBoard = nil,
+            SendMove = function(move)
+                local function squareIndex(rank, file) return (rank - 1) * 8 + (file - 1) end
+                local promo = move.promo and ({ Q = 1, R = 2, B = 3, N = 4 })[move.promo:upper()] or 0
+                local from, to = squareIndex(move.fromR, move.fromF), squareIndex(move.toR, move.toF)
+                print(string.format("[EggzyChess] index_pair SendMove: from=%d to=%d promo=%d (assumed a1=0 convention, unverified)", from, to, promo))
+                ReplicatedStorage.ChessRemotes.Action:FireServer("move", { think = 1.0, promo = promo, from = from, to = to })
+            end,
+            GetSquareGui = nil,
+            PlayerColor = nil,
+        },
+    },
+}
+
 Config.Games = {
     {
         key = "shindo", name = "Shindo Life",
@@ -3982,6 +4778,15 @@ Config.Games = {
         placeIds = {}, -- UNSET: run print(game.PlaceId, game.GameId) in MM2 and paste the numbers here; matched by place name until then
         gameIds = {},  -- UNSET
         names = { "murder mystery 2" }, -- lower-case place name, matched exactly; the hub prints the name it saw, adjust if MM2 shows another title
+    },
+    {
+        -- Catch-all: no specific chess game was named, so this matches ANY place whose name contains "chess"
+        -- (checked only after every exact placeId/gameId/name match above misses). Good enough to switch the
+        -- hub into its own chess-only layout; not a guarantee the place is actually a playable chess game.
+        key = "chess", name = "Chess (any game with \"chess\" in its name)",
+        placeIds = {}, gameIds = {}, names = {},
+        nameContains = "chess", -- lower-case substring match against the place name
+        playerChildren = {},
     },
 }
 
@@ -4005,6 +4810,12 @@ local function findGameEntry(games, placeId, gameId, placeName)
         local lname = placeName:lower():match("^%s*(.-)%s*$")
         for _, g in ipairs(games) do
             if listHas(g.names, lname) then return g, "name" end
+        end
+        -- lowest priority: a loose "the place name contains this word" match (used by the chess catch-all)
+        for _, g in ipairs(games) do
+            if type(g.nameContains) == "string" and g.nameContains ~= "" and lname:find(g.nameContains, 1, true) then
+                return g, "name contains"
+            end
         end
     end
     return nil
@@ -4067,6 +4878,10 @@ do
 end
 local ShindoOnlyPages = { Auto = true, Scrolls = true, Spinner = true, Misc = true }
 local hideShindoPages = (Config.Game ~= "shindo" and Config.Game ~= "unknown")
+-- A detected chess game gets its own focused hub: every page except Home and Chess hides, Shindo/MM2
+-- pages included, so a Shindo-only page does not need separate chess handling here.
+local NonChessPages = { Player = true, Combat = true, Farm = true, ESP = true }
+local hideNonChessPages = (Config.Game == "chess")
 if hideShindoPages then print("[EggzyHub] Shindo-only pages hidden") end
 
 -- MM2: listen for the role data (see MM2 ROLES above). Only runs in MM2.
@@ -5374,6 +6189,46 @@ local function decodeBase64(text)
     return table.concat(out)
 end
 
+-- Chess piece icons: white pieces outlined, black pieces filled, drawn from the real Unicode chess
+-- glyphs (confirmed readable in a normal desktop font) and shipped as small PNGs, because Roblox's
+-- built-in fonts do not render those glyphs themselves (see the board history for why).
+local PieceIconData = {
+    P = "iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAADJElEQVR42u2Zz0sUYRjHv6ObP9D67q62y7qrCGJFJ0FcqUMlwS4JRngKT3kIUcGDEN76CzoGHoLAs9glaFnUQ+geQtO18CAYLiUh/hpn2zLGcZ4uLfRDYodmduewH5jD8PLOPJ93nvd9H+YFypQpU6aUKE4+nORFAFU/b/c0TdPtfkeFQ4HfI7kDYLexsXG7qqpqG8BXkk9J1rj6k5K8TvJ0YGBAMpmMiIgcHx/L5OSkBINBIfnc7QJzsVhMDMOQP5mamhKSpyT9bhZQZ2Zm5CxOTk6ktbVVSF5z8xyoDoVCZzZ4PB4Eg0EAqHazwNHKysqZDdlsFplMBgA0t6aPQvJ1W1ubbG1t/ZVCo6OjQtIgecl1X4CkF8Ccoig3+vr6oCi/bzGGYSAajaK5ubkSwArJuNtGPtHS0iLz8/PyL1RVlf7+fiH5neQVtwjc93q9kkgkpBByuZx0dXUJyTduEVgfHBwUKywsLAhJIXnVDeljLi4uilW6u7uF5ONST+IGRVGUzs5Oyx2j0SgA3Cq1QIXP50NNjfUarampCQAaSi0gR0dH0HXrlfLe3h4AfCm1wIFpmrK2tma5YzqdBoCUG1ahD8PDw5Ym8Pr6en4VirpBYMTv90sqlSooeF3XJRaLCcmPJS0lSFaQHAHwpLa2FktLSwX129zcRDabBYBmki9IBksx6hdIzvl8PhkfHxdVVS2lkGmaMj09Le3t7UIyS/JmMYM/T/JdJBKR2dlZ+R8ODg6kt7c3X6XGiyWQDIfDkk6nxQ50Xf+1wLvqdPAPSUoymRQ7yeVy+dLiPclKp4KvI5kbGxsTJ1heXha/3y8kHzgl8CgUCsn+/r44xdDQkJD87JTAp4mJCXGSjY2N/AbXZXfwQZKyuroqTtPT0yMkn9m9kd0OBALo6OhwfJWLx+MAELddoBjBA8gPUsBugcvhcLgoApFIBADO2S1QXVdXVxSB+vp6oMBf/1YEvqmqWhSBw8NDABC7Bd7u7u4WRWBnZwcAsrDzhIbkHQCvPB6P4wKmacI0zZeapt219YiJpAdA/nIsfgAGAEPTNBNlypQp42p+ADpCqN6jc4xJAAAAAElFTkSuQmCC",
+    N = "iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAE9UlEQVR42u2YXUiUaRiGb0fXn6X2ttDV1NpGnG1cx5yCIgaTrF382Q3BpDwQwt0VlmDbRcKjINqDfs72RGjZWggPLMjMYA0qadjAzEiwKcfEJa1IcpxkbAYTm+/eg1VhYy1/mmkO5oKBme9735fnmu993ufhA6JEiRIlSqRB8keSXpLjJJ+QXBepgcbPft64PtLQ0KDh4WHl5eWJZB/JjyJR4JfU1NRnJEdJPiBZMHM94Ha7JUn37t1TSkqKSFaFIgbTMudX19fXr3E6nak2m+0LAJ0k8wAYt27dAgDk5+ejpKQEACojUSDdbrfDbrfjypUrsFqtHwNoBjDa3t4+N2jDhg0AsCYSBQKBQAAAsHLlSjQ2NiImJiYfQHZRUREAwDAMuFwuAEiKxBz402w2a2xsTLNMTEzI5/PN/Z6amtKhQ4dEUiTbSDJSgk8k+cBiscjr9Wo+Xr9+LcMw1NbWprVr1xokB0mmRYLAb2lpaerp6dG7OHHihEZGRtTf3y+LxRIk+TfJTz9k8EUkdfr0aUmSYRi6f/++hoeH/1egt7dXVqtVTqdT/f39ysnJCZIcIPnJhxJ4UFZWJsMw5PF4VFRUpPXr18vj8cz7FO7cuSObzaaOjg653W5lZWVNk2z5UALq7u6WJB07dkwkVVdX986tNDQ0pPz8fN28eVMtLS0iOU2yLtzBx5CUYRiSpM7OTp08eVJPnz7VQrh7964KCgo0OjqqgwcPiuQUyc/CKfBJcnKygsGglsrZs2dVWVmpQCAgm81mhHUrkSzIzMzUcjAMQyUlJbpw4YKam5tFMkjSHrZW2W63a7m4XC5t2rRJr169UmFhoUj+Fa5Wonimt1kWNpsN2dnZaGpqwuHDhwGgMCy5QPLZ0aNH9T7o6OjQ1q1bFQwGZbPZRPLXkD4BkgkA0rZv377gOY8fP5733s6dO+H3+9HT04OamhoA+I6kKZRbaHdCQoJp27ZtC55w6dKlt94vLy9HU1MTampqYDKZVgBwhFLg5127diEpKQm9vb2orq5Ga2vrvINPnTqFjRs3vnXBsrIytLe3IyMjA1u2bAGA2lAKfL5nzx4AQG1tLa5du4aUlJT/DJicnER3dzfq6+vh9XqxY8eOty7ocDgwPj4Ot9uN4uJiAPgmlAn85OLFi5Kk27dva3BwcK7nnz3fq6qqRFKLSXSHw6HGxkZ1dXWJpBGyJo9kq9lsVldX11yvf/z4cQ0NDUmSjhw5ooyMDJ0/f35Rp9GBAwe0b98+TU9PKysrSyS/DtUW+v7FixfdpaWlqKioQHl5OVwuF16+fIn9+/fj6tWrcDqd2Lt376JrQl9fH+Li4mC32wFgd6ibuS9J/kTyd5JjJI2Kigr5/f4l1YPLly8rOTlZfr9fDQ0NIulaaDxxixXw+XwCcB3A9Zm6ULZ58+aYc+fOITExcUl/SmZmJiTh4cOHsFqtALAuXG8lvk1ISMg8c+bMkoOfFQCAgYEB5ObmAsCKcAn8UF1dDbPZvKxFVq1aBQB4/vw5cnJyAMBEMjYcAjmlpaXLzqv4+HjExsZidHQUq1evRmxsLACkh0MgPj09/b0cDklJSfB4PDCZTLPFMTccApqcnHwvAhaLBSbTv+HMCNhDcgq9gffRo0fpDodj2QI3btyY+56amgoAEwuZF7PMmvDHYpuvRfCVz+e7jihRokSJEkr+AVaKWxX4IaZOAAAAAElFTkSuQmCC",
+    B = "iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAADsklEQVR42u2ZTUhjVxTH/7G1E3Xsn5AmkkgG8YOC1oUoUhC1tMUGQlxNlW4qLqRIceOqSFZuRKQLNw0jFdrQ4qagi1A3IrgYvyrFQENqKiElmLHJaPuY+JGYvNNNlToaM2jGvEV+y3POe/f8773n3nfvA4oUKVKkyB3QvY6XkvwUwDcA3vmfWQXwA4AvFUVJaLZHSH5IUh0YGJBIJCIiIqlUSjwej1itViE5r+khJbnqdDolk8nIyywsLAhJIflIywJeLC4uSjaampqEpDNf7ZW8Bg2lJpMpq9NsNgNAmZYFKJubm9c6jo6OsLOzAwB/aXX66En+WlNTI4FA4Mr0GR4eFpIZkp35avONPCZfA+CpXq9/b2RkBB0dHaioqLjwiwhKS0uxu7ur29/f/1yv18eTyeSWlnre39zcLH6/X24imUzK6OiokFRJOrQi4Kuqqirx+XyXkl1eXpaJiQmZnJy8ZFdVVfr6+oTkc5JvakHAc5fLdaW3XS6XkEwZjcYrvmg0KkajUUg+LugqRPJtAMbBwcFsISvXGS0WC+x2OwB8dpf28zF8tZWVlaitrYXP58PQ0NCFIx6PA8DTdDr9cXt7+4W9u7sbU1NTaGlpgdfrbSm0gLfON66TkxMEg0EA+BvACwC/AfgFwJNgMNgJwALgYUNDQykA/PdcWaEFJPb29qCqKmw2G1wuFwAYABiWlpYera+v/1lSUvLF2NjYxQP19fUAgEgkAgD/FLqAH5CUtbW1bEW8dl0Ri4j09PQIyZmCFrGiKEkAv7vd7mwh719n3NrawsbGBgB8p4Vl9DFJmZ+fv9TDBwcHEgqFJBQKXbInEglpa2sTktta+g76yWQyydzc3I07cSwWk66uLiF5SvJdLX2NDqdSKVEU5cag8vJyRKNRAPhRUZQdLY3AJzabTY6PjyUX4+PjQjKotfNAc2NjI8rKci/rra2tAFClNQE6ne7VLjnS6TQAiNYE/BEIBHB2dpYzcHV1FQDiWhPgOD09xeHhYc7A7e1tADCQfKCVAu4kqbrdbnkV/H6/mM1mIfm1FpKvILlnt9uvvQvKxvT09PmprLPQAp5YLJYru20uMpmM2O12IfmMZGWhkv+ApMzMzMhtCIfDUl1dLSS/L0TyD0k+czgcoqqq3BaPx3N+3ei8bwHfWq1WCYfDclf6+/uFpELSdF/Jf0RSZmdnJR/EYjGpq6sTkj/fm4De3t47TZ2X8Xq9txJw6yPlysqKGAyGfP8gSaJIkSJFitwn/wJZKy3VwtTo0AAAAABJRU5ErkJggg==",
+    R = "iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAADhElEQVR42u1Yv08bZxh+bAN2opbHQNtIBR3C6dkspWWouqCKLhGDW7WIqaKoQykMDIgJ/BdkiSIGpAyulF4loiyuWCqGDq5KpVNZkCqwKtUUpBLHxrJ4SWKjAv46YGiqODH2nY/lnu2779V7z/P++L67F3DhwoWLq4SnHmOSQQBvAXgTgP+5rTyAnIg8JukHcKNi1/6czVHFLisi8gpfBQA5AI9FpFyLU0udgr8j+WkgEHhhI5vNgmQrgFG/378cDAZfsCmVSjg8PHwA4AsAD0nequZrf38f5XK5G8AjW9NF8tHKyoqqhq6uLkUyQPLuxMREVZvl5WVFcrviK7e6ulrVLhwOK5LvX4aTt04NwUtk9GYNmzfO41HDrvMyhOotoWcArr1i/+ASQXmd5AkAXw27J81o4p+HhoY+0jQNmqZhfn7+Ys80zf9C19mJcDhctbbT6fTFur+/H+e9YpomDMMAACQSCRwdHfWJyI7dPTBM8jbJP4aHh5WdqPTHCcn7JL8hec32EhKRJIAkyRyAO+fPd3Z2MDo6WndAxsbGEIvF/lc2IvJVPT5aGkzGn4VCAaenp/D5fDg+Psb29jYAqHruoHw+f7HI5XIAkKmXSKMCft/d3VXxeNwzNTWF3t5erK+vN9JTZzdXoYDFxUUA+MmxK5zkvZ6eHpXJZCzX/8zMjCL5lGSXkwLaST6ZnJy0RH5jY0MFg0FF8utGeHgbFSAihwDup1IpS4FIp9NQSv0D4FtHBVTwt00JPRERdRUCrhyuAFeAK8AV4ApwBVhByCYerSS9jgqofDl+OTg4aIm5ruvwer2tAKYdTR3J7/v6+lQ+n7f8OT03N6dIFknecIr8OySVYRi2/A8fHBwoXdcVyXtO/ZG9GwqFMD4+jlQqBRGxFJCBgQHMzs4iFot97JSAmyTh8XiwsLCAZDKpAJQb9OVbW1tDR0cHcDYrbZ4Akp8A+BzArSYdye0kfwTwC4BFESnaPdj6dWRk5ANd11u6u7s909PT2NvbQ7FYtMRa0zRsbW0hkUgAAOLxOEqlUkhE/rJbQN4wjM5IJOLZ3Ny0/XBoa2tDNBpFJBJBNpv9UER+s7sHrgPwmKaJpaWlZpxuiEaj58vXmvGCvZeN1+1EZbz+XjOGuz8EAoHPfD4fmolisQil1NsikrFbQKCS2usWjuCa/HE2xn/a6KTChQsXLpzDv3i0FVdJjtoxAAAAAElFTkSuQmCC",
+    Q = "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",
+    K = "iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAF80lEQVR42u2YbUyTVxTH/9YtvIicQqFKqUR0gURTA5FE7GhSV1xBg3EYk5mgkWh8pdoQ/SZfNkk0WYKRLFuUxTkYxKidGojNQkxDQEuJJe0MqI0EhCGgvFyl2KLt2YdJo/Fl07bih/6SJ+lzbu8953+ee5977gNEiBAhQoQgmBOugYloJ4DTL5nuCSG++OQzQkRZRLSbiG4bDAZmZu7p6WEi8hHRESIqIqK4UPn7LAwaflSpVGqZTIbMzEwAQExMDLRarQTA9x0dHXC73V8CuP6pPoHO5uZmfht5eXlMRF99ylOoddWqVazX67mqqoqZmQcHB1mv17Ner+eUlBQmotWh8icJg4by27dvj/X29vLMFJo3bx5kMhmsVitPTU39AMA5628hIkoAUACgEEAGgLkA+gFMx8XFbW5ra5NMTEygrq4OS5cuxa5du1BWVob6+voxAPUAsgDEABgF0ArgkhDir7AvYiLKBFAFQC+VSiW5ublIT0+HRCLB8PBwTnt7OzQaDaKiorBu3Tq43e5JAHFCCBiNRly8eDFx9erVZenp6YiPj8ejR4/Q2dn5dVdX13dENAygAkCNEILDMb9Licibk5PDJpOJp6en37hQHz9+zNevX2ciYiJaR0QjJSUl7PP5eHJy8o19XC4XGwwGlkqlTER/ElFSqIMvIyLet28fu93ugOOxsTG22WxssVi4t7c3YPd6vazX65mIWC6Xs8ViCbQ9efKE7XY7X7t2jV0uF/v9/kCb2WzmJUuWMBHdIaLYUAWfQ0S+w4cPBxx1d3fz1q1bOTk5mZctW8YqlYoTExNZrVZzQ0NDQMTLwvr6+njPnj28YMECTktL45UrV3JKSgpnZ2fzqVOnAkK6u7t54cKFTES/hUqAU6vVstfrZWZmk8nEixYt4qNHj/LQ0NArT+PkyZOsUCi4tLSUnz17FmizWCysUCh406ZNbLVaA3afz8dms5nVajUXFxfz1NQUMzPX1dXNTMFVwQafTURss9mYmdnhcLBSqeTW1ta3blZdXV2cmprK7e3tAVthYSGXl5e/tc/Tp0+5uLiY9+/fH7DpdDomosZgBVRrNJrAoAUFBXzixAn+L7Kzs7mjoyNwv379er58+fI7+zx8+JAXL17MN2/eZGbm+vp6JiJPsBtZfn5+PgDgzp07cDqd2LFjR1h28aSkJJSUlODMmTMAAJ1OBwBRL/acDxawMCMjAwDgcDiwYsUKxMXFIVzk5eXB4XAAAORyOaRSKQCkBCNgbkxMDABgbGxsZsCwkZCQgNHR0cD9C9/RwQjwjo+PAwBSU1PR398fVgH379+HUqkEADAzXvgWwQjocTr/rb1yc3Phcrlw7969sAm4cuUKNBoNAMDlcsHj8QDAYDAC/rh69Sp8Ph+Sk5OxceNGHDlyJCzB37hxA83Nzdi+fTsAoLGxEQDGhRBPgxFQ++DBAzaZTACAY8eO4datWzh48OBMdkJCS0sLtm3bhsrKSiiVSni9XtTU1ADA70FVo0KIv4noUkVFxTdr165FQkICmpqasHPnTqjVahQVFUEieT0PLy/EGc6dO4fOzs7X7H19fTCbzaisrERpaWkgUYODgz4Ax9/5hvk/2YmOjm6ZnJzc29/f//mGDRsglUqxZcsWzJ8/H0NDQ3j+/Plrl0qlwpo1a0BEAAC32w2/3//G/8rlclRXV0Or1QIAbDYbDhw4AGauEEI0haoe+paI/Eaj8ZXqMdTY7XZOS0tjIrIR0dyQnsiIaDeAn5YvXz7HaDRi8+bNGBkZQU9PzwcnJjo6GllZWRgYGMDx48dx/vx5eDweBwCtEGIi5EdKIloB4JeMjIwcm82G2tpaHDp0CDKZ7L2Dn56eRnx8POx2OxoaGrB3714/gP0AfhVCeMJypBRCOInoNICcGZtGo8GFCxfeW0BbWxsMBsPLJrcQ4ufZ/irxUYkImG1C8m3UarUG6pf3we12z74AnU6Hs2fPfnD/2NjYWREwMPNDoVBAoVCEakaMfCwBPXfv3g3H4aYVESJEiBDhY/IPdSk5HYRWs14AAAAASUVORK5CYII=",
+    p = "iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAADGklEQVR42u2Zv0scaRjHvzO76skZzbieinCFW0QRbHZZ8a5QIaBGMFxn7FKYxsIubf6CFBbBwsOInZUWkTsPLLxiFQVT3CFWVxhR1g1qXBd/JLP7SbMDihIcMrM7B/uFpxhe3pnv553ned+HGamsssoqq5Qy/Lw58JOkysLlR8MwPv8vVgX4DUgBpNNprq6uAL4Ab4Afgm7+VyC3uLhIa2srkqiurmZiYoKLiwuAt0EHWEkmk4RCISTdiLGxMYAcUB9kgJORkZFb5iURDoc5OjoC+MWr55k+MFQdHBzcOWDbtlKplCRVBRngUyKRuHOgrq5O0WhUkk6Dmj4G8Hc6nSYajd5KoZmZGQAbeBS4NwA8lLQC9CwsLAi4MR4Oh7W+vq7d3d2QpPfAQNBW/s+TkxP6+/vvLGAnLMtieXkZ4BJoDwrAs3w+z/Dw8DfNO1FTU8POzg7ARlAAtufn5+9l3om+vj4K6ghC+uR7e3tdAUhie3sb4FWpizgCGBsb7rNhbW1NkvpKDWAeHx/r8vLS9cT9/X1JipQaAMuyVFlZ6XpiY2OjJJ2VGuDINE1isZjrifF4XJKSQdiF/pudnXVVwJ2dnc4u1BUEgHHbtunp6bmX+YqKCpLJJMCHkrYSgAmMS3p9fn6u7u7ue81ra2tTbW2tJP0MLABNpVj1WmAll8sxNTWFZVmuUsgwDEZHR0mlUgAZoLeY5h8A/5yenjI4OOj6ALsekUiE1dVVp0sdKBbAX5lMhlgs9l3mr9fEtQavw2/zLwCGhoY8MX+9wSu0Fv8CIb/M/whkp6enPTXvRFdXF7ZtAzz3C+BlNpuloaHBFwBJzM3NARz4BbA3OTnpm3lJtLe3OwdcwmvzTQDxeNxXAElsbm4C/O71Qfb48PBQW1tbvu9yS0tLkjTgOUAxzEtyFqnRa4C2vb29ogAUnlPhNUBVNpstCsDZ2Zl0z0//bgDO6+uL8002EomoUNCeAmw1NzcXBaClpUWSMvLyDw3wRNIftm37DmCapkzTfGcYxlNPfzEBYUlO+KW8JFuSbRhGXmWVVVZZgdZXYLbL01rmCVkAAAAASUVORK5CYII=",
+    n = "iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAEp0lEQVR42u2YTUxUVxiG3ztQfsYJLBCG2tBCrTEjwcGfCUIq0YhsWJioUYxxQ2yoJrW6cCkZa2JcNoTElqYsjGkXpmDFqomGRAOLGog/FYzAhFEIBZyxzhBFwLlPFzqT1EhBxhlnMW/yJfee+/c+937nO+ceKamkkkoqqUQT8A3gB/4BhoFPE9VoWjjeaP+7sbGRwsJCHj58CNAHfJSIAN9NT0+PAhNAL+B83f5s1apVSKK0tJSZmRmAnYkI0O92u1m3bh23b98GeAYUA5P19fVIQhKtra0Av8TCgyXK6/O7u7vV09OjyspK9fb2WiX9Kmli27ZtkZPu378vSR8nIsAzm80mSQoGg6qrqxNQIunzjo6OVw+wWFRaWipJmYmYQn/4fD6WLl0aSZesrCyys7Mj+2lpaTQ1NfFavwPZiWI+A+gdGxsjJycnYvjNSElJwTAMduzYwdOnT01gELAnAsCPU1NTrF+/fk7z4WhoaGDZsmU4HA7GxsZCgAfI+5DmKwEOHDiAJAzDYPXq1RQWFr4VYM2aNYyMjLBlyxYcDgfj4+MhoB/I+lAAvdevX8cwDHJzc+np6cHv95ObmzvnVygrK8Pr9VJdXU1xcTGBQGAW+O1DAbBhwwYkcfz4cQDOnj07byoVFRUxNDTEpk2b2L17N8As8FW8zRsAhmEgiY0bN3Ls2DEKCgrmBZCEy+XC4/GQl5dHc3MzwDTwWTwBskzTxGKxLMjw22L//v1cuXKFJUuW4PV6zbimEuAMBoOLNh/u9J2dndTW1rJv3z6AEFAat6ny4OBgVACScDqdDAwMkJ6ezq1btwBuxAugtb29PWoASVy+fJmDBw9SU1MDYMalLwCjJ0+efC8A1dXV9PX1YbFY8Hq9AN/H2nw6ENq6deuCTc41uIXj0aNHlJWV0dDQADAJWGIJsPPFixdYrdYFAxw9evR/jzc1NdHc3ExBQQGhUAjgy1gCdJ4/fx5JrF27lvb2dnbt2jWnuUOHDlFVVTVvGo2Pj2MYBl1dXQA/xxJgora2FkkMDAzw8uVLNm/e/B9DVquV8vJyTp8+zYkTJ+b9QhkZGczOzlJSUoLb7QYYjyXAcPiNl5eXs2LFisicP1zfL126BMC7dPQ7d+5w5MgRKioqwtUoK1YAbT6fj4qKishc3+12U1RUhCROnTrF5OQke/fufadq1NLSwoULF0hNTSUQCADUxAogB/jTNE2uXbtGV1cXbW1tOJ1Ozp07x927d1m5cuU7l9PDhw8zNDSEJDo6OgB+iPVkrgr4FvgJ8AHm1atXsdlsixoPtm/fjmma2Gw2GhsbAf6K16icDozcvHmTzMzMRQ9oLpcLAJfLRX19PUAgXqsSddPT05/s2bNHU1NTi77J8PCwJMnhcOjevXuSZIsXwNdnzpyRx+OJ6iZPnjx5tciUn6/+/n5JsgAp8QD44uLFi1Gn4szMjEKhkOx2u/x+v0KhkCTlxwMgbXR09L30p+fPn8tut8s0TT1+/FiSHPEAwGq1vheABw8eyDRNSdLExIQkLegHJzXK5/qXL1+ef+NG9P8iLpcrsv0aIBiPMtpC7FSlpJJKKqmkYq1/Af99h8RuX9HPAAAAAElFTkSuQmCC",
+    b = "iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAADhElEQVR42u2YTUjjVxTFzz8kGbVpGQlNKX41zaJRzEJdWAxKqZUiIijoogtXWdRBQTdCFxpXrkK3gqVgZ+FGCgWVrgzSgC3YWAq2mLGCKMhgZqROIkabNr9ujJDGj1at+S9y4G7evY93zrvvvi+piCKKKKIIswHoB16Qi7+Ap4DD7OQ/BDLz8/NUV1cjCZvNRiAQIJlMAnxjdgHfh8NhLBYLknKsr68vm41qMwtIdnd355HP2u7uLkD3fY1n+R802A4ODq50nvtKzSzgVUtLy6UOh8Oh2tpaSTow6/IpAX46PDykrq4ub/nMzs5md6NWM5J/B3iWSqUIBoO4XK4c8oZh0NXVRTQaBfgTeGK2mf91Z2cHn893ZQFLwm63Mz09DZABuswi4LNUKkVDQ0MO2Y6ODiYnJ5mYmMjLxtLSEsBLwGoGAS9DoVDebIdCIYA/0ul0nq+iooJ0Og3QV9BdCHhDknNmZuaqkO8ua9zf39fi4qIkfXKX8e8jfe8mEgltb2+rsbFRc3NzFw6XyyVJq1ar9aPNzc2L9nA4rOHhYUWjUfX29jYUWoA9Ho9LkkpLS+X1eiXpd0lJSb9I+lHSjNfrbZX0tiRHLBazSdJ5v9JCCziuqqqSxWLR3t6exsfHJalcUnlnZ2e13+/fzWQynwaDwYsOW1tbkqSamhpJOip0AT8C8Pv9VxXxD5cVsSRWV1cBvihoERuGcSYpNjo6elXI+5c1Njc36/zK8ZUZttE+gP7+/pwZdjqdeDwePB5PTrvD4SAWiwH8bKbT+OuzszMGBgauPYldLhfr6+sAp8B7ZrqNPrHb7Tx+/PjaoJOTE1VWVkrSnGEYz8yUgY+Pjo4oKyu7NgOSmJqaAtgy23vAt7GxoZOTkxsD19bWJOktswkwgH93+FitOs+GqQT8Vl9fL5vNdmNgW1ubJL0wm4CukpISOZ3OGwObmpokqRx4ZJYCbgUyIyMjNxawJHw+H6enpwCfm4H8a8B+JBK59C/oKhsbG8u+yloLLWDm+Pg477S9ySwWC5FIBOA58HqhyH8AMDQ09J/IZ83tdpNIJACeFoK8A3i+srKCYRi3EiCJQCCQ/W7sfmgBXyaTSdxu963JZ21hYQHgFfDmQ5FvBxgcHLwz+ewFLx6PA3z7YAKWl5fvtHT+aT09PbcScOsnZXt7O5lMxrjnuTlTEUUUUUQRD4m/ATNS0eFRH4t3AAAAAElFTkSuQmCC",
+    r = "iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAADlElEQVR42u1Yz0tjVxT+TmKcSWxNmKcmtrhIxthF0BGhdBEZZiGzkSkdtAQKxYIigwsX/gGCu25GEUFmYWGgUhdCQxEK7jIM3VQXroJvsDNvYSdRoj47U4ka83XRp1hMJybv5bl5H1zybu7hcL7z4/44gAMHDhzcJKQSYZIBAC0AmgHcurSUA7ArIlmStwAEDbnGSzJ5Q25HRA4/oGsfwC6ArIgUrSbwi67rX+bz+StroVAIADwAvj4+Pv7p4ODgiozX64Xf718SkW9Iruq6/rCUrpaWFrhcrk9F5K2l4SL5dmBggACujNPTU5K8TXJmeXm5pMzQ0BBJvjZ07fb395eUy2QyJNl9HZtcFXIIlFmvA3C3jEyT8esvI3fnOgbVVUjgbwDeD6zr13DKxyQLANxl5N7VoohfpFKp+5qmQdM0TE1NXazF4/GL7729PWxubpbM7Wg0ejFPp9M4r5V4PI6RkREAQCKRgNfrDYuIZnUNPCD5PUl1bW2tZP5WO4z6KJB8TnKUpNfyFBKRFIAUyV0AT8//j0QiWF1drdghS0tLmJyc/E/aiMh3leioqzIYW4qiwO124+zsDB6PB+3t7TC8eW1/NDc3X0yCwSAAZGp6kF1KpTCAP8bHx2Vubg719fUIh8MV69F1HTs7O1AUBaqqQlGUOREZt+UIJ/ns8PCQra2tpvN/YWGBJN+TVGy7g5BsJPlucXHRlPE9PT0sFoskOVKNHa5qCYjIXwCex2IxU46IRqMQkRMAP9hKwMC2RQEtiAhvgsCNwyHgEHAIOAQcAg4BM4hYZIeHpMtWAsbN8dv19XVTlquqimKx6AHwxNbQkfwxl8uxqanJ9HV6fn6eJI9IBu0yvp0kh4eHLXkPBwIBZrNZknxm14vs8dbW1s8dHR2IxWLw+/2mHLKxsYHR0VFMT0+/EpHP7HgT39V1HSQxMzODvr4+AihWqcvd3d2N/f19GL1S1IwAyUcAHgN4WKMtuZHkrwBeApgVkSOrG1u/raysfK6qat329rbMzs6ira0NPp/PlNWapqGzsxOJRAIAMDY2Bp/PFxGRN1YTyA0ODt5Jp9PS1dVl+eZwcnKCZDKJTCaDUCj0hYj8bnUN+ABIb28vJiYmLCeg6zqSyeT59KNabJ9//l973cphtNfv1aK5m8zn818VCoWanjMNDQ0QkU9EJGM1gdtGaH0mtuByOMK/bfz31XYqHDhw4MA+/AO0/gh8OpqWVwAAAABJRU5ErkJggg==",
+    q = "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",
+    k = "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",
+}
+local pieceIconCache = {}
+local function pieceIconAsset(letter)
+    if pieceIconCache[letter] ~= nil then
+        local cached = pieceIconCache[letter]
+        return (cached ~= false) and cached or nil
+    end
+    local b64 = PieceIconData[letter]
+    local asset = nil
+    if b64 then
+        local ok, result = pcall(function()
+            local load = getcustomasset or getsynasset
+            if not (load and writefile) then error("no writefile/getcustomasset") end
+            if makefolder and isfolder and not isfolder(NavIconFolder) then makefolder(NavIconFolder) end
+            local path = NavIconFolder .. "/piece_" .. letter .. "_" .. #b64 .. ".png"
+            if not (isfile and isfile(path)) then writefile(path, decodeBase64(b64)) end
+            return load(path)
+        end)
+        if ok and result and result ~= "" then asset = result end
+    end
+    pieceIconCache[letter] = asset or false
+    return asset
+end
+
 local function navIconAsset(name)
     local b64 = NavIconData[name]
     if not b64 then return nil end
@@ -5404,7 +6259,7 @@ local function createNavButton(name, order, icon)
     btn.AutoButtonColor = false
     btn.BorderSizePixel = 0
     btn.LayoutOrder = order
-    btn.Visible = not (hideShindoPages and ShindoOnlyPages[name])
+    btn.Visible = not (hideShindoPages and ShindoOnlyPages[name]) and not (hideNonChessPages and name ~= "Home" and name ~= "Chess")
     btn.Parent = navContainer
     Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 7)
     local textPad = Instance.new("UIPadding", btn)
@@ -8218,6 +9073,604 @@ end
 
 createNavButton("Misc", 9, "✦")
 local miscPage = createPage("Misc")
+createNavButton("Chess", 10, "♟")
+local chessPage = createPage("Chess")
+
+do
+    local card, body = createCard(chessPage, "Chess", 1)
+
+    local activeAdapter -- forward-declared: assigned below, but renderBoard/refresh (defined first) already call it
+    -- forward-declared: filled in further down once the board auto-locate machinery exists. A fallback
+    -- for when no adapter captures PlayerColor directly (see its own definition for how it works).
+    local inferPlayerColorFromBoard
+    -- Auto Move's last resort when nothing else figured out your color: it actually tried a move
+    local function currentPlayerColor()
+        local a = activeAdapter and activeAdapter()
+        if a and a.PlayerColor then
+            local ok, color = pcall(a.PlayerColor)
+            if ok and (color == "w" or color == "b") then return color end
+        end
+        if inferPlayerColorFromBoard then
+            local ok, color = pcall(inferPlayerColorFromBoard)
+            if ok and (color == "w" or color == "b") then return color end
+        end
+        return nil -- unknown: nothing captured AND the board inference below hasn't found a confident answer yet
+    end
+
+    local chessState = Chess.NewGame()
+    local statusText = "White to move."
+
+    local FILES = "abcdefgh" -- the engine's own FILES is local to its module scope and not visible here
+    local SQUARE, RANK_W = 34, 18
+    local LIGHT_SQ, DARK_SQ = Color3.fromRGB(235, 222, 196), Color3.fromRGB(118, 94, 70) -- cosmetic only
+
+    local boardOuter = Instance.new("Frame")
+    boardOuter.Name = "BoardOuter"
+    boardOuter.Size = UDim2.new(1, 0, 0, 0)
+    boardOuter.AutomaticSize = Enum.AutomaticSize.Y
+    boardOuter.BackgroundTransparency = 1
+    boardOuter.LayoutOrder = 1
+    boardOuter.Parent = body
+    local boardOuterLayout = Instance.new("UIListLayout", boardOuter)
+    boardOuterLayout.SortOrder = Enum.SortOrder.LayoutOrder
+    boardOuterLayout.Padding = UDim.new(0, 4)
+
+    local boardRow = Instance.new("Frame")
+    boardRow.Size = UDim2.fromOffset(RANK_W + SQUARE * 8, SQUARE * 8)
+    boardRow.BackgroundTransparency = 1
+    boardRow.LayoutOrder = 1
+    boardRow.Parent = boardOuter
+    local boardRowLayout = Instance.new("UIListLayout", boardRow)
+    boardRowLayout.FillDirection = Enum.FillDirection.Horizontal
+    boardRowLayout.SortOrder = Enum.SortOrder.LayoutOrder
+
+    local rankCol = Instance.new("Frame")
+    rankCol.Size = UDim2.fromOffset(RANK_W, SQUARE * 8)
+    rankCol.BackgroundTransparency = 1
+    rankCol.LayoutOrder = 1
+    rankCol.Parent = boardRow
+    local rankLayout = Instance.new("UIListLayout", rankCol)
+    rankLayout.SortOrder = Enum.SortOrder.LayoutOrder
+
+    local rankLabels = {}
+    for i = 1, 8 do
+        local lbl = Instance.new("TextLabel")
+        lbl.Size = UDim2.new(1, 0, 0, SQUARE)
+        lbl.BackgroundTransparency = 1
+        lbl.Font = Enum.Font.Code
+        lbl.TextSize = 12
+        lbl.TextColor3 = Theme.TextDim
+        lbl.LayoutOrder = i
+        lbl.Parent = rankCol
+        rankLabels[i] = lbl
+    end
+
+    local grid = Instance.new("Frame")
+    grid.Name = "Grid"
+    grid.Size = UDim2.fromOffset(SQUARE * 8, SQUARE * 8)
+    grid.BackgroundTransparency = 1
+    grid.LayoutOrder = 2
+    grid.Parent = boardRow
+    local gridLayout = Instance.new("UIGridLayout", grid)
+    gridLayout.CellSize = UDim2.fromOffset(SQUARE, SQUARE)
+    gridLayout.CellPadding = UDim2.fromOffset(0, 0)
+    gridLayout.FillDirectionMaxCells = 8
+    gridLayout.SortOrder = Enum.SortOrder.LayoutOrder
+    gridLayout.StartCorner = Enum.StartCorner.TopLeft
+
+    -- built once, in fixed SCREEN order (row 1 = visual top); refresh() only changes what's drawn in each
+    local squares = {}
+    for row = 1, 8 do
+        squares[row] = {}
+        for col = 1, 8 do
+            local sq = Instance.new("Frame")
+            sq.Name = string.format("Sq%d_%d", row, col)
+            sq.BackgroundColor3 = ((row + col) % 2 == 0) and LIGHT_SQ or DARK_SQ
+            sq.BorderSizePixel = 0
+            sq.LayoutOrder = (row - 1) * 8 + col
+            sq.Parent = grid
+
+            local img = Instance.new("ImageLabel")
+            img.Name = "Icon"
+            img.Size = UDim2.new(0.86, 0, 0.86, 0)
+            img.AnchorPoint = Vector2.new(0.5, 0.5)
+            img.Position = UDim2.fromScale(0.5, 0.5)
+            img.BackgroundTransparency = 1
+            img.ScaleType = Enum.ScaleType.Fit
+            img.Visible = false
+            img.Parent = sq
+
+            local txt = Instance.new("TextLabel")
+            txt.Name = "Letter"
+            txt.Size = UDim2.new(1, 0, 1, 0)
+            txt.BackgroundTransparency = 1
+            txt.Font = Enum.Font.Code
+            txt.TextSize = 18
+            txt.Text = ""
+            txt.Visible = false
+            txt.Parent = sq
+
+            local stroke = Instance.new("UIStroke")
+            stroke.Color = Color3.fromRGB(255, 221, 0)
+            stroke.Thickness = 3
+            stroke.Enabled = false
+            stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+            stroke.Parent = sq
+
+            squares[row][col] = { frame = sq, img = img, txt = txt, stroke = stroke }
+        end
+    end
+
+    local fileRow = Instance.new("Frame")
+    fileRow.Size = UDim2.new(1, 0, 0, 16)
+    fileRow.BackgroundTransparency = 1
+    fileRow.LayoutOrder = 2
+    fileRow.Parent = boardOuter
+    local fileRowLayout = Instance.new("UIListLayout", fileRow)
+    fileRowLayout.FillDirection = Enum.FillDirection.Horizontal
+
+    local fileSpacer = Instance.new("Frame")
+    fileSpacer.Size = UDim2.fromOffset(RANK_W, 16)
+    fileSpacer.BackgroundTransparency = 1
+    fileSpacer.LayoutOrder = 1
+    fileSpacer.Parent = fileRow
+
+    local fileLabels = {}
+    for i = 1, 8 do
+        local lbl = Instance.new("TextLabel")
+        lbl.Size = UDim2.fromOffset(SQUARE, 16)
+        lbl.BackgroundTransparency = 1
+        lbl.Font = Enum.Font.Code
+        lbl.TextSize = 12
+        lbl.TextColor3 = Theme.TextDim
+        lbl.LayoutOrder = i + 1
+        lbl.Parent = fileRow
+        fileLabels[i] = lbl
+    end
+
+    local statusLabel = Instance.new("TextLabel")
+    statusLabel.Name = "Status"
+    statusLabel.Size = UDim2.new(1, 0, 0, 34)
+    statusLabel.BackgroundTransparency = 1
+    statusLabel.Font = Enum.Font.Gotham
+    statusLabel.TextSize = 12
+    statusLabel.TextWrapped = true
+    statusLabel.TextXAlignment = Enum.TextXAlignment.Left
+    statusLabel.TextColor3 = Theme.TextDim
+    statusLabel.LayoutOrder = 2
+    statusLabel.Parent = body
+
+    -- Real piece icons when the executor supports getcustomasset/writefile (own-drawn PNGs, same load
+    -- path as the sidebar nav icons); falls back to a plain letter per square otherwise, same as before.
+    local function renderBoard()
+        local flip = currentPlayerColor() == "b" -- universal: works for any adapter that reports PlayerColor
+        local ranks = flip and { 1, 2, 3, 4, 5, 6, 7, 8 } or { 8, 7, 6, 5, 4, 3, 2, 1 }
+        local files = flip and { 8, 7, 6, 5, 4, 3, 2, 1 } or { 1, 2, 3, 4, 5, 6, 7, 8 }
+        for i = 1, 8 do
+            rankLabels[i].Text = tostring(ranks[i])
+            fileLabels[i].Text = FILES:sub(files[i], files[i])
+            for j = 1, 8 do
+                local p = chessState.board[ranks[i]][files[j]]
+                local sqr = squares[i][j]
+                if not p then
+                    sqr.img.Visible = false
+                    sqr.txt.Visible = false
+                else
+                    local asset = pieceIconAsset(p)
+                    if asset then
+                        sqr.img.Image = asset
+                        sqr.img.Visible = true
+                        sqr.txt.Visible = false
+                    else
+                        sqr.txt.Text = p
+                        sqr.txt.TextColor3 = p:match("%u") and Color3.fromRGB(248, 248, 248) or Color3.fromRGB(20, 20, 20)
+                        sqr.txt.Visible = true
+                        sqr.img.Visible = false
+                    end
+                end
+            end
+        end
+    end
+
+    local function setStatus(text, isError)
+        statusText = text
+        statusLabel.Text = text
+        statusLabel.TextColor3 = isError and Color3.fromRGB(235, 110, 110) or Theme.TextDim
+    end
+
+    local function describePosition()
+        local legal = Chess.LegalMoves(chessState)
+        local reason = Chess.GameOverReason(chessState, legal)
+        local myColor = currentPlayerColor()
+        local who = (chessState.turn == "w") and "White" or "Black"
+        if myColor then who = (chessState.turn == myColor) and "You (" .. who .. ")" or "Opponent (" .. who .. ")" end
+        if reason == "checkmate" then return who .. " is checkmated." end
+        if reason == "stalemate" then return "Stalemate." end
+        if Chess.IsCheck(chessState) then return who .. " to move, in check." end
+        return who .. " to move."
+    end
+
+    local fenBox -- forward-declared: refresh() (defined first, called immediately) already writes to it
+    local function refresh()
+        renderBoard()
+        setStatus(describePosition())
+        if fenBox then fenBox.Text = Chess.ToFEN(chessState) end
+    end
+    refresh()
+
+    activeAdapter = function()
+        for _, a in pairs(Config.Chess.Adapters) do
+            if a.Detect and a.Detect() then return a end
+        end
+        return nil
+    end
+
+    -- rank/file of a board square -> which of the 8x8 on-screen squares it's drawn in right now,
+    -- the inverse of renderBoard()'s own ranks/files arrays, so a highlight follows a board flip too
+    local function screenPos(rank, file)
+        local flip = currentPlayerColor() == "b"
+        local row = flip and rank or (9 - rank)
+        local col = flip and (9 - file) or file
+        return row, col
+    end
+
+    local highlighted = {}
+    local function clearHighlights()
+        for _, h in ipairs(highlighted) do
+            h.sqr.stroke.Enabled = false
+            h.sqr.frame.ZIndex = h.originalZIndex
+        end
+        highlighted = {}
+    end
+
+    -- the real in-game board: an adapter-provided GuiObject per square gets its own UIStroke child,
+    -- separate from the hub's own mini-board squares above, since it's a different instance tree entirely
+    local overlayStrokes = {}
+    local function clearOverlay()
+        for _, entry in ipairs(overlayStrokes) do
+            if entry.stroke and entry.stroke.Parent then entry.stroke:Destroy() end
+            if entry.obj and entry.obj.Parent then entry.obj.ZIndex = entry.originalZIndex end
+        end
+        overlayStrokes = {}
+    end
+    local function addOverlayStroke(obj)
+        if not obj or typeof(obj) ~= "Instance" or not obj:IsA("GuiObject") then return end
+        local originalZIndex = obj.ZIndex
+        obj.ZIndex = 1000 -- draw above whichever neighbor square would otherwise paint over our shared edge
+        local stroke = Instance.new("UIStroke")
+        stroke.Name = "EggzyESPStroke"
+        stroke.Color = Color3.fromRGB(255, 221, 0)
+        stroke.Thickness = 4
+        stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+        stroke.Parent = obj
+        overlayStrokes[#overlayStrokes + 1] = { stroke = stroke, obj = obj, originalZIndex = originalZIndex }
+    end
+
+    -- groups raw screen coordinates (one per square, center X or center Y) into 8 cluster centers,
+    -- tolerant of a few pixels of rounding; returns nil if they don't settle into exactly 8 groups
+    local function clusterInto8(vals, tol)
+        table.sort(vals)
+        local groups = {}
+        for _, v in ipairs(vals) do
+            local placed = false
+            for _, g in ipairs(groups) do
+                if math.abs(g.sum / g.n - v) <= tol then
+                    g.sum, g.n = g.sum + v, g.n + 1
+                    placed = true
+                    break
+                end
+            end
+            if not placed then groups[#groups + 1] = { sum = v, n = 1 } end
+        end
+        if #groups ~= 8 then return nil end
+        local out = {}
+        for _, g in ipairs(groups) do out[#out + 1] = g.sum / g.n end
+        table.sort(out)
+        return out
+    end
+
+    -- true only for a container whose visible children are exactly 64 same-ish-sized GuiObjects laid
+    -- out, right now, in 8 distinct rows and 8 distinct columns on screen -- i.e. an actual chessboard
+    -- as currently rendered, whatever game drew it
+    local function tryBuildGridFromContainer(container)
+        if not container:IsA("GuiObject") and not container:IsA("ScreenGui") then return nil end
+        local kids = {}
+        for _, c in ipairs(container:GetChildren()) do
+            if c:IsA("GuiObject") and c.Visible then kids[#kids + 1] = c end
+        end
+        if #kids < 64 then return nil end -- extra decoration on top of 64 real squares is fine; fewer is not
+
+        -- a real board often also carries a background/border/highlight frame or two alongside its 64
+        -- squares, which are usually a visibly different size -- so bucket children by their OWN size
+        -- first, and only treat the largest same-size bucket as candidate squares
+        local sizeGroups = {}
+        for i, c in ipairs(kids) do
+            local size = c.AbsoluteSize
+            local v = (size.X + size.Y) / 2
+            local placed = false
+            for _, g in ipairs(sizeGroups) do
+                local avg = g.sum / g.n
+                if math.abs(avg - v) <= avg * 0.25 + 2 then
+                    g.sum, g.n = g.sum + v, g.n + 1
+                    g.indices[#g.indices + 1] = i
+                    placed = true
+                    break
+                end
+            end
+            if not placed then
+                sizeGroups[#sizeGroups + 1] = { sum = v, n = 1, indices = { i } }
+            end
+        end
+        table.sort(sizeGroups, function(a, b) return a.n > b.n end)
+        local best = sizeGroups[1]
+        if not best or best.n ~= 64 then return nil end
+
+        local squareKids = {}
+        for _, i in ipairs(best.indices) do squareKids[#squareKids + 1] = kids[i] end
+
+        local xs, ys = {}, {}
+        for _, c in ipairs(squareKids) do
+            local pos, size = c.AbsolutePosition, c.AbsoluteSize
+            if size.X < 4 or size.Y < 4 then return nil end
+            xs[#xs + 1] = pos.X + size.X / 2
+            ys[#ys + 1] = pos.Y + size.Y / 2
+        end
+        local tol = (best.sum / best.n) * 0.4
+        local colCenters, rowCenters = clusterInto8(xs, tol), clusterInto8(ys, tol)
+        if not colCenters or not rowCenters then return nil end
+
+        local grid = {}
+        for r = 1, 8 do grid[r] = {} end
+        for _, c in ipairs(squareKids) do
+            local pos, size = c.AbsolutePosition, c.AbsoluteSize
+            local cx, cy = pos.X + size.X / 2, pos.Y + size.Y / 2
+            local row, col, bestRowD, bestColD = 1, 1, math.huge, math.huge
+            for i, rc in ipairs(rowCenters) do
+                local d = math.abs(cy - rc)
+                if d < bestRowD then bestRowD, row = d, i end
+            end
+            for i, cc in ipairs(colCenters) do
+                local d = math.abs(cx - cc)
+                if d < bestColD then bestColD, col = d, i end
+            end
+            if grid[row][col] then return nil end -- two squares claimed the same cell: not a clean grid
+            grid[row][col] = c
+        end
+        for r = 1, 8 do
+            for c = 1, 8 do
+                if not grid[r][c] then return nil end
+            end
+        end
+        return grid
+    end
+
+    -- breadth-first over PlayerGui, skipping the hub's own ScreenGui entirely so it never matches its
+    -- own mini-board; returns the first 8x8 grid it finds, which is good enough since real chess boards
+    -- are the only thing that renders as a clean 64-cell grid in practice
+    local function findBoardGrid()
+        local playerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+        if not playerGui then return nil end
+        local queue, seen = { playerGui }, {}
+        while #queue > 0 do
+            local inst = table.remove(queue, 1)
+            if not seen[inst] and inst ~= gui then
+                seen[inst] = true
+                local ok, grid = pcall(tryBuildGridFromContainer, inst)
+                if ok and grid then return grid end
+                for _, c in ipairs(inst:GetChildren()) do
+                    queue[#queue + 1] = c
+                end
+            end
+        end
+        return nil
+    end
+
+    local cachedGrid, cachedGridAt = nil, 0
+    local function autoGetSquareGui(rank, file)
+        if not cachedGrid or os.clock() - cachedGridAt > 5 then
+            cachedGrid, cachedGridAt = findBoardGrid(), os.clock()
+        end
+        if not cachedGrid then return nil end
+        local row, col = screenPos(rank, file)
+        return cachedGrid[row] and cachedGrid[row][col]
+    end
+
+    -- No remote or attribute has ever told us which side is ours in RoChess (or most games), so
+    -- instead of waiting on a capture that may not exist, this reads it straight off the real board:
+    -- a chess UI almost always renders YOUR pieces at the bottom. We don't know which square image
+    -- means "white" or "black" for an arbitrary game, but we don't need to -- occupancy alone (is
+    -- there a piece on this square or not) is enough, because chessState already knows exactly which
+    -- squares are occupied in absolute a1-h8 terms. Try both possible orientations against what's
+    -- actually drawn right now and see which one's occupancy pattern actually matches.
+    local function squareLooksOccupied(sq)
+        for _, d in ipairs(sq:GetDescendants()) do
+            if (d:IsA("ImageLabel") or d:IsA("ImageButton")) and d.Visible and d.Image ~= "" and d.ImageTransparency < 1 then
+                return true
+            elseif (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Visible and d.Text ~= "" then
+                return true
+            end
+        end
+        return false
+    end
+
+    local function boardOccupancyScore(flip)
+        if not cachedGrid then return 0, 0 end
+        local matches, total = 0, 0
+        for rank = 1, 8 do
+            for file = 1, 8 do
+                local row, col
+                if flip then row, col = rank, 9 - file else row, col = 9 - rank, file end
+                local sq = cachedGrid[row] and cachedGrid[row][col]
+                if sq then
+                    total = total + 1
+                    if squareLooksOccupied(sq) == (chessState.board[rank][file] ~= false) then
+                        matches = matches + 1
+                    end
+                end
+            end
+        end
+        return matches, total
+    end
+
+    inferPlayerColorFromBoard = function()
+        if not cachedGrid or os.clock() - cachedGridAt > 5 then
+            cachedGrid, cachedGridAt = findBoardGrid(), os.clock()
+        end
+        if not cachedGrid then return nil end
+        local mW, tW = boardOccupancyScore(false) -- false = White-at-bottom hypothesis
+        local mB, tB = boardOccupancyScore(true)  -- true = Black-at-bottom hypothesis
+        if tW == 0 or tB == 0 then return nil end
+        local scoreW, scoreB = mW / tW, mB / tB
+        -- demand a near-total match for exactly ONE orientation; the starting position is occupancy-
+        -- symmetric under a flip, so both score identically there and this correctly returns nil
+        -- (unknown) rather than guess, until enough moves have actually broken that symmetry
+        if scoreW > 0.97 and scoreB < 0.97 then return "w" end
+        if scoreB > 0.97 and scoreW < 0.97 then return "b" end
+        return nil
+    end
+
+    -- walks the opening book forward from the current position for as long as it stays in book
+    -- (capped at 6 plies), on a scratch clone so chessState itself is never touched by this
+    local function bookLine(state0, maxPly)
+        local st = Chess._internal.cloneState(state0)
+        local moves = {}
+        for _ = 1, maxPly do
+            local san = OpeningBook[Chess.PositionKey(st)]
+            if not san then break end
+            local mv = Chess.MoveFromSAN(st, san)
+            if not mv then break end -- book and engine disagree on legality here: stop, never guess past it
+            moves[#moves + 1] = mv
+            Chess.ApplyMove(st, mv)
+        end
+        return moves, st
+    end
+
+    -- book moves first (real opening theory, instant and not just a shallow search's guess at move
+    -- 1), then a real search continues the prediction once book coverage runs out -- so "how many
+    -- moves ahead" is book depth plus search depth, never a line we only pretend to have looked at
+    local function bestLineFromHere()
+        local pv = {}
+        local bookMoves, afterBook = bookLine(chessState, 6)
+        for _, m in ipairs(bookMoves) do pv[#pv + 1] = m end
+        if #bookMoves < 6 then
+            local _, _, _, _, searchPV = Chess.Search(afterBook, Config.Chess.ESPDepth, Config.Chess.ESPTimeBudget, task.wait, 1500)
+            for _, m in ipairs(searchPV or {}) do pv[#pv + 1] = m end
+        end
+        return pv, #bookMoves > 0
+    end
+
+    -- renders a predicted line of moves back to SAN by replaying them on a scratch clone, exactly
+    -- the same way the engine's own move-list/replay code already does elsewhere in this file
+    local function pvToSAN(state0, pv)
+        local st = Chess._internal.cloneState(state0)
+        local sans = {}
+        for _, m in ipairs(pv) do
+            local legal = Chess.LegalMoves(st)
+            sans[#sans + 1] = Chess.MoveToSAN(st, m, legal)
+            Chess.ApplyMove(st, m)
+        end
+        return table.concat(sans, " ")
+    end
+
+    local lineRow
+    local overlayRow
+    local espBusy = false
+    local function updateBestPlayESP()
+        if not Config.Chess.BestPlayESP or espBusy then return end
+        espBusy = true
+        task.spawn(function()
+            local pv, fromBook = bestLineFromHere()
+            local move = pv[1]
+            espBusy = false
+            clearHighlights()
+            clearOverlay()
+            if lineRow then
+                lineRow.Text = (#pv > 0) and ((fromBook and "(book) " or "") .. pvToSAN(chessState, pv)) or "-"
+            end
+            if Config.Chess.BestPlayESP and move then
+                local r1, c1 = screenPos(move.fromR, move.fromF)
+                local r2, c2 = screenPos(move.toR, move.toF)
+                for _, pos in ipairs({ { r1, c1 }, { r2, c2 } }) do
+                    local sqr = squares[pos[1]][pos[2]]
+                    local originalZIndex = sqr.frame.ZIndex
+                    sqr.frame.ZIndex = 50 -- draw above the neighbor square so the whole outline shows, not half
+                    sqr.stroke.Enabled = true
+                    highlighted[#highlighted + 1] = { sqr = sqr, originalZIndex = originalZIndex }
+                end
+                -- prefer a real captured path for this game (GetSquareGui); otherwise fall back to the
+                -- generic live-grid auto-locate, which works the same across any chess game's board
+                local a = activeAdapter()
+                local lookup = (a and a.GetSquareGui) or autoGetSquareGui
+                local okFrom, fromGui = pcall(lookup, move.fromR, move.fromF)
+                local okTo, toGui = pcall(lookup, move.toR, move.toF)
+                if okFrom then addOverlayStroke(fromGui) end
+                if okTo then addOverlayStroke(toGui) end
+                if overlayRow then
+                    if (okFrom and fromGui) or (okTo and toGui) then
+                        overlayRow.Text = "outlining it now"
+                    elseif cachedGrid or (a and a.GetSquareGui) then
+                        overlayRow.Text = "board located, but this square didn't resolve"
+                    else
+                        overlayRow.Text = "no 64-square board found yet (auto-locate failed this cycle)"
+                    end
+                end
+            end
+
+        end)
+    end
+
+    T3.chessStop = function()
+        clearHighlights()
+        clearOverlay()
+    end
+
+    createToggle(body, "Best Play ESP", 3,
+        function() return Config.Chess.BestPlayESP end,
+        function(v)
+            Config.Chess.BestPlayESP = v
+            if not v then
+                clearHighlights()
+                clearOverlay()
+                if lineRow then lineRow.Text = "-" end
+                if overlayRow then overlayRow.Text = "-" end
+            else
+                updateBestPlayESP()
+            end
+        end,
+        nil,
+        "Outlines the piece to move and its destination square in yellow, on the hub's own board and -- for games with a captured board layout -- directly on the real in-game board too. Opens with known opening theory where the position is in book, then a multi-move search line beyond that.")
+
+    lineRow = createInfoRow(body, "Predicted line", "-", 5)
+    overlayRow = createInfoRow(body, "Real board overlay", "-", 6)
+    local adapterLine = createInfoRow(body, "Game adapter", "none captured (manual board)", 7)
+
+    task.spawn(function()
+        local lastFenSynced
+        while card.Parent and Alive do
+            local a = activeAdapter()
+            adapterLine.Text = a and (a.name .. " detected") or "none captured (manual board)"
+            if Config.Chess.AutoSync and a then
+                local result, readErr = a.ReadBoard()
+                if result then
+                    local fen = Chess.ToFEN(result)
+                    if fen ~= lastFenSynced then
+                        lastFenSynced = fen
+                        chessState = result
+                        refresh()
+                        updateBestPlayESP()
+                    end
+                    adapterLine.Text = a.name .. " detected"
+                elseif readErr then
+                    -- board is now STALE (still showing whatever chessState last synced) because this
+                    -- adapter couldn't make sense of the real game right now -- say exactly why instead
+                    -- of silently freezing the turn indicator on old data.
+                    adapterLine.Text = a.name .. " detected -- board frozen, read failed: " .. tostring(readErr)
+                end
+            end
+            task.wait(2)
+        end
+    end)
+end
 
 -- Teleport to Player: one row per other player in the server (kept live on join/leave); clicking a row moves you next to that player's root part.
 Config.PlayerTP = { Offset = CFrame.new(0, 0, 4), ListHeight = 200 } -- Offset is relative to the target's root part (4 studs along its Z axis), an assumption
@@ -9730,7 +11183,7 @@ task.spawn(function()
     T3.spinSave()
 end)
 
-setPage("Home")
+setPage(hideNonChessPages and "Chess" or "Home")
 
 do
     local dragging, startPos, startInput
@@ -9796,6 +11249,7 @@ T3.unloadHub = function()
     pcall(function() if T3.mm2 and T3.mm2.shutdown then T3.mm2.shutdown() end end)
     pcall(stopFaceLock)
     pcall(T3.stopAim)
+    pcall(T3.chessStop) -- clears any Best Play ESP outline left on the real game's own board
     stopFly()
     forceReleaseInputs()
     pcall(function() getgenv().EggzyPanic = nil end)
