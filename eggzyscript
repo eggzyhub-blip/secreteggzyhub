@@ -103,10 +103,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.333-hide-chess-outside-chess",
+    BuildNote = "v1.7.350-anticheat-evasion",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 333 },
+    Version = { Tweaks = 350 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -4841,7 +4841,11 @@ do
         local g, how = findGameEntry(Config.Games, placeId, gameId, nil)
         local placeName
         if not g then
-            -- not matched by id: ask Roblox for the place's name, give it 4 s at most
+            -- not matched by id: ask Roblox for the place's name. Was 4s -- the whole GUI (nav
+            -- buttons, pages) is built AFTER this block finishes, so every second here is a second
+            -- of a blank window for the player. Cut to 1.5s: an unmatched game now lands on the
+            -- fully-featured Universal tabs instead of a degraded fallback, so there's much less
+            -- riding on this lookup actually succeeding before giving up.
             local done = false
             task.spawn(function()
                 local okN, info = pcall(function() return game:GetService("MarketplaceService"):GetProductInfo(placeId) end)
@@ -4849,11 +4853,13 @@ do
                 done = true
             end)
             local t0 = os.clock()
-            while not done and os.clock() - t0 < 4 do task.wait(0.05) end
+            while not done and os.clock() - t0 < 1.5 do task.wait(0.05) end
+            Config.PlaceName = placeName -- real Roblox place name, shown on the Home page's Game row
             g, how = findGameEntry(Config.Games, placeId, gameId, placeName)
         end
         if not g then
-            -- not matched by id or name: look at what the local player holds, up to 3 s for it to load
+            -- not matched by id or name: look at what the local player holds. Was 3s, same reasoning
+            -- as above -- cut to 1s.
             local t1 = os.clock()
             repeat
                 for _, entry in ipairs(Config.Games) do
@@ -4863,7 +4869,7 @@ do
                     end
                 end
                 if not g then task.wait(0.1) end
-            until g or os.clock() - t1 > 3
+            until g or os.clock() - t1 > 1
         end
         if g then
             Config.Game = g.key
@@ -4872,17 +4878,26 @@ do
                 print(string.format("[EggzyHub] this place is not in Config.Games[%s].placeIds, add PlaceId %s to skip the fingerprint wait", g.key, tostring(placeId)))
             end
         else
-            print(string.format("[EggzyHub] game: unknown (PlaceId %s, GameId %s, place name %s): no entry in Config.Games, every page is shown", tostring(placeId), tostring(gameId), tostring(placeName)))
+            print(string.format("[EggzyHub] game: unknown (PlaceId %s, GameId %s, place name %s): no entry in Config.Games, generic + Universal pages shown", tostring(placeId), tostring(gameId), tostring(placeName)))
         end
     end
 end
 local ShindoOnlyPages = { Auto = true, Scrolls = true, Spinner = true, Misc = true }
-local hideShindoPages = (Config.Game ~= "shindo" and Config.Game ~= "unknown")
+-- Each game family's pages show ONLY in that game -- "unknown" (unsupported game) is no longer a
+-- blanket fallback that shows every game-specific page; it shows generic pages (Home/Player/ESP)
+-- plus the Universal-family pages below instead.
+local hideShindoPages = (Config.Game ~= "shindo")
 -- A detected chess game gets its own focused hub: every page except Home and Chess hides, Shindo/MM2
 -- pages included, so a Shindo-only page does not need separate chess handling here.
 local NonChessPages = { Player = true, Combat = true, Farm = true, ESP = true }
 local hideNonChessPages = (Config.Game == "chess")
-local hideChessPage = (Config.Game ~= "chess" and Config.Game ~= "unknown")
+local hideChessPage = (Config.Game ~= "chess")
+local hideUniversalPage = (Config.Game ~= "unknown")
+local UniversalPages = { Movement = true, Visual = true, Teleport = true, Client = true, Chat = true, Command = true }
+-- Movement/Visual on the Universal tabs cover Fly/Noclip/Speed/Infinite Jump/ESP Players/Fullbright
+-- themselves now, so the generic Player and ESP pages hide for an unsupported game instead of
+-- duplicating the same controls under two different tabs.
+local hidePlayerEspForUniversal = not hideUniversalPage
 if hideShindoPages then print("[EggzyHub] Shindo-only pages hidden") end
 
 -- MM2: listen for the role data (see MM2 ROLES above). Only runs in MM2.
@@ -6164,6 +6179,15 @@ local NavIconData = {
     Auto = "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAAJ2ElEQVR42u2d7U8c1xXGfzM7y4sxBIzBxCaxHRLHrkuTKFWLWlWq1A/9q/ullSUriao0jhO7cW03Ng6FkLWxyQLLzvbDPBOfTGdmZ5cZmKX3SCNgX+7ce8655zzn5Q7gyJEjR44cOXLkyJEjR44cOXJ0bOSd5M17vV41i/K8kRGA73TQCcCRI0eOHDlyMPQ0QNBRg6LBcTG5IEOawBQwpt99INTVk8L09HcX2AN2K5rL6AtgAJoH3gLeBBaAaWAiQwDo933gFfA98B3wb6A1aiaoDgKYAX4B3ADeA94GzgFngIbR9tDMNwQOgB+AZ8ADYA74Ath2AhiMFoArEsKvgBVgSWYojw4lgG+BN/RaywlgcKc7CywClySItweY+6Jh/gvgIXAH6OY5+UEBQJU+w68BymkmrkFpXIJb1m6aGSXEVgcT9ALYki1fkOlZHHCMWV1TQwrx9Jkgz/N+0py0LWy06gFwVk61JTNyzsztUD/PSsuvpOzcQA4bjZN5z7rFB0EVWzVeZN5ijYA6wKfAY+BL4IJgKAkBnAd+CfwW+CjFScfIaLcqW16FAIOq7H+RicafkSC2dGXRFPBHzXkOuJZ4vythdarQ8li5yhZCHZwwnucVWdQucFcBVxrUbCh4myrbaY6ME04ysaKJ+xmKM6v4YQX4osx7V+k3TgIFTUpTmyalcKC8Th5NAzflhBdS3r+oYG5df29o/Hh3NPWzI3PlGUF2NY89oD1STjgL6SQ0cFK5nosmeJowDNnTFYopMUO6YmIgpq8CH0sISbqgSLqr+2wZRgdy2r7uF+re8fr3xfgXwKYg8ZNYGGl2Pw/hVZqOTk4mbSIJ5s9LM68B7whKnjdZz56Ysp/wSweGWU2ZmEvA1T5TfKZrR9/3EkFe1+wKC113iRJ7TwWF/wl8Zf1NkXUPKpCgYmc1J638QObjmjEhk0WG1DUIWLio61AC8Hmd2saYpSSn2to1j+VLpiWgf8RZ1rK0fmgB5EGxFObPi/m/Bj7kdbbz7IA71DvC2oIBdv2kycRaE4kVQha4GBamBmUhhMSk3lTQ9LGYvyrNPzMC2YGz2qmNhLDu2jilrF0QVJjf/0jXqmz/+DBW7Qil094R/N2k4Kyvcbq6XpWNkqoQwCWZmpsSRJL5PwD/kZPcN7jelhvDARg7CLDIute4FOeCTFAshKvyIz8KIW0A39RdABc18fekRZb5j7SVvxLi6Bg83jAQNEw4XluWDHOE4BkG+ylj+ClVtp6c9HkpzCpwObETYnj6qJYCMPZ/SghnWYuwSKcl5v8FuCWoaAOipmGONT29FIaFGSbGTxGolxgvFnLHjNOQ4vxe788IwcU+4YrQ0aLW1C4rJ1T2Dpgwk59PvLchzb+l7GfdaN0AiKtGAEipzgsdnSnTDwQl5/4bMjkTKU63pSDnfh37djT/+5pjK8UpT1loeuIoKKPPxteYaYhnX85sp45NU1KiHc1xP+UjY1qbX2ay0S/ZBzQS1ankvRo1Lxk2je9Im/9Paysr21pVPSDMyNefAWaqbks8ghLNmH6kIms6OROUkYqIq1LdDAGMyZZu11EIJkGYJoCfra2s2odfcoGiW+B+jYI5oMkCzVlFaExjFXE8jRyehHlrHNavBSU3tE6ZYktaBNstEMleVRwxI6y+TZSb3xxwbYtENYh5zWdHCOdRnyg7a44xupsssxk4KEPzzc2uKJyfzdGiMGcLLyqJd0PYuyPmT4spWwXLnwum3/QtCWAL+Joo77+Z8f28NMis1vYO8G1aIDbMLghKyvuPAWuKJG8omBk2jXGdKIu6TFQlm5ftfa6rUwDJxPmoD4F3pblPJcRhdlMcoN2QIEPgdq/XOzh2AaQwf1XMX5P2Xs9pD0zN45gx58X4d4ly83GZcoOoG+JJgebbGe2kZWnrNQlgQuPM5+Ttezk7YEZrnNW47wO3iXpRy6mIJe2W7W7LoN8Afwb+pMmNF4CmYR8f8oZJZeyZAkl8ZqBIOmRa3zmncSaAl3pt6ghznNGaPzBd3JPAJ4PUS6yQ/CPm/Ve0zdcK5vt7fQTQlDkbF2oZ199jAzTvNs04aWM1+wigV7AheE1rXzlKQ7A7qM3onpTfAf4FfC5buF8Q3+fds0PUobCf6BmKOyQ6Be7RMeOkjdXpw48iRnxfa/5cPNgpJRIeIrr7hCg1u6GJ5Dlhv4DQd4mKHy3Z8T2iCtoL2fC9Amva02df6Lvb8gEtvbZbQCH9HKW7R9REfDvphPPaeLKcc3CUtnPRHaI07n3gD4KKazlC8HLG3BZcfGCatR7qtc2Cmrajz8b9Pb6BoU9jFJXBEK8P828DfwX+pt8PTiQOSNkpB5qYryDo8pCO6Zk0zNPZrzgQ+4aoYFLUBK0LLgZieByI3dM9hqHvFMjd0lqPvyKW1ZhkNPghUcH9eb/G2gzztqnt/TwlFbE1gHncIqq+vZRptKmIzZzv+zk74LnW9rDfoZPS+oKGkHBbZmM/Y3s3Cji5R0T11wnlZQ6GVK5NXXF2c69gR0VWM1jcP9ous6M6KPkARqOPEwsLZEzjeKGsuusgAuwWQEiNMs8QBCUfWsiriHXtEaKa1oR3Ncduv7XVvSLmZwigtjVh0UvNsXuEGOH4BWAYGleNwhzz06kj57WGjuk/ypp/t8wd7B9lwikBRigBHGTkT+peE46TdeMZvqRjhZPBgxPtjLOPkGknqkdzRCni94FPa1oTvk5UwJlLQXe7Wlu3zNOSZXfGxU2s3wuL2+c+LClVscHrTrlDsxPTWhOTGUpbscrqfrZYPhnZprUmxnxYBn5HVElbSoy9rbRG3DdEXTvj2iYN8JgoH3/W7ICbWvSShHSYKNb7GTY4HLI72s9oCggT9wk0p+tSErsDXmktTxSItet+PmBduZz4MN41Y4ouK8m2Ys5wMWB7ehlHXL1EbaKpyHspwfy2Iul7+rnOCBxTjZNpcSNrk6jTIRbCOV734NeZ2qad/i7Rob0noyCAtjSmYa5QWj/JaFCs+XeAz4C/K0fVLvvZEUFFx/i3iA62kXB6K1U8z6dkigtNX4v5nxEVXl5W8RSAYBhnmyb1lDpBS0LwzDGfHdMslex86x3TozTT7nMg7d426e+70vz/YX5as0IlnXElnJhsaeseCp4+E9ybM110fsqpmOMSQHzvOHZpaY4P5ce+tMyvIoXiHeOjCpaFMuKTJpOmY8EikqobBcIU5GUfVbBNVHx5am1+bR5VUIJ/GDPoqJF4FuhJPDW4Z3zUj2lplLyWzFEUwMhRldlbr0qGj9K/Ejmpdfn/7w/PPnV0WsxO2rpO69pw/z/A7YTT9+hiZ1adE3ZrceTIkSNHjhw5cuTIkSNHjhw5+jn9F5ivsZGfGLZPAAAAAElFTkSuQmCC",
     Misc = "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",
     Spinner = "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",
+    -- Universal tabs (v1.7.341): six original line icons drawn to match the set above -- white mask,
+    -- 96x96, Theme.Accent tint at runtime. Not traced from any source image; original simple pictograms
+    -- (running figure / eye / portal swirl / wrench / speech bubble / command-prompt brackets).
+    Movement = "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAACxUlEQVR4Xu2c0Y6EIAxFx83+/y+7YRITlogWaKG33PO8otxDizpmPx9CCCGEEEIIIYQQQgjZgWOHSZ7nedbmeRzH0gyWntyap+BLVon4sQ5hFS3hJ1r/XouQAnrD7D1uhHACRkMcPb6VUAK0wtMaR0IoAYiEEaC9arXHqxFGACoUsBgKWAwFLMadgFmbnxfcCbheC+wiwtXLuFro0hdlmtKk5xzFZQWUaAbrDTcVIA35bWVKx3ni7RyaQFRAzndzMPyBZWb4CRcCelbtk4jeEKXH9VxvDRctSGNCd+G1jPsU/t04UllvLBfQEpKEMpi38WtB9h7XynIBF28TbuEKtWWv6Dm/RhW4EWAhwhoNAS424Zw0KY2JoeBOwMUuEty1oDt6+vMsRheK2wrYpS1BVEDJyooYXfElkAJm3zFph/6vumf1Sku0K8Iy8FAVkNAIf2bgoQSMhL8y9Jxfi9aQgvEywXQdnq5nSgWUK9NChnT1W5xbkynPAW8/orQSJfyE+l2QdTjW48/GZA+QkAep3Sa0x7NkmYAcqQzp6kdiyh7QQm2/kIaPtPrV9wBpSFaghZ9wVwG9IIavXgG1vj4DCnjAujWhhm9aAXdYiEAOf7oA7RaFHv5SAVoy0CWov4oYpbVNUYARLSKQJbirgBKpCFQJ7h/EUIOV4l6AFGmleANCgLQKECVACPjeLy/+325WwAiQglYFUAIiVgGUAGkrQqoCOAFSUCRACojUiiAFSEGoAlgBUaoAVsCKDdmiolx8F2TNyMe5FqHnwAu4vn7WlGgdeo7719ESpIE97RvSMaStT0oIAQlpgLkE6TElmjcAYQS0SBhFUwD0XVAEQgnQXJlP9LauO0IJ0N4gZwB/GzoTiwoLtQnnaLUJi9BztqiA1oc169DDPYjVKF9BPFXFzNC3EVBSClgV+rZo7QuEEEIIIYSA8wf/NGhfH+OmWAAAAABJRU5ErkJggg==",
+    Visual = "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAAB2UlEQVR4Xu3Y226DQAxF0VD1/3+ZioeJaBTAlzM32Ou92OODh6ivFwAAAAAAAAAAAAAAAAAAAADcwTL6IdZ1XbM9Lssy7DmHaEwx5Kje4XQJoOfAr7QOpFkAIw/9SIswqgYw49Bbh1ElgDsN/pN6K6QB3HnwtYL4ufooWT1p+BvVedMboGpkZplrKbUBtYefOdie6jlHMnMIb0CmqOc+VdQ5C0Dx/CISdCiAbNPWRrN1IluQrWk92zu0w706EG3Q25jyQ7dpWd9TyxWAd/ieRr7x1jvTuhdrvdRHeKQDX8mGaR2o16/3D67UanQE5WzZMPfMG6As+gTWeZkDsLjz2x/5RWUhDQB+BNCZNADrvTc75TnNATzlflexzkv+M7S8HdYGZqJ88wvzBnhlm1UHmH1e9jxHXP+K2EQbiQwgWuublvU9tdwBZEIorA32CCBb03q29yy8V0uRbXSv9v/raz/f+2L9O3s0AMUmXNkGpwha9Zwz3jc/vQE1NmFW0eFvUhuwp3hTZ5MZfCH7GapoZiaq88o24CnboBq87Btw5k7XknrwTQKYfStqDX2vyhV0ZeTNaDH07gF86hlI64F/6rIBHopweg8ZAAAAAAAAAAAAAAAAAAAAQAN/OvzcN0pSKM0AAAAASUVORK5CYII=",
+    Teleport = "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAADiklEQVR4Xu2c4W7bMAyEm2Hv/8oZPMCFa9jmHXkklY3fzyaijneypDRFv76GYRiGYRiGYRiGYRiG/4XXJzX6fr/fqN7X6/URvS0rkjEbZcVQlgogw/Q7VgljiQAqjT/THURrAJ3GrxJESwArGd8dxC/0AFOxsvkb1fpKA6huzkulzpItqLIhNdmHdHoASvMZM7rmZUkNIGoCY7jFSlqOpAUQaVhp/JnVdKUE4G0y03hVEGqN8gA85qubYujWW3oNvaLT/I3u+aUBsKupu/kdVgfb5xOyLYgRxTZ8BJknu743uMsd4PKnJIgpEdFM/TOeMJj5PPWP/Ca9LoUx4o69RtSoLMJPAGMSagJTkyVDA1rzCukh/HjYgN/RZpq/gdZH9UYJBaBuBq0XBZ0HDQGt1/oEWESa8FA93x3uJwBtAFlFaC01yLyIfmZrO9N+C0JMOPNkCltvez9qcgbuWxDSqNUYUmPHqnWFsj5Sy6PRtQUhYpR4GtvwjvPi8cUVAILVPCrWqmOBjrf0oHVY0gJQoGpaVSeDlgCs1ZaxfSAhILrUtN+CrvCaZY3bXu8w+Qn6CUAasIyIcqcB0RYB6YvVQAcQhRV4xhpvvW4RHc9SHoCF4kPWk4nIKq5kuQDuYFcm+/4uPiaAf5UJoJkJoJkJoJmPCYC9vbDv72K5ABRXSMVVtoryAKIr0xpvvW4RHc9CB4AIzL6D32lAtEVA+mI1LPnLOORrQrbRDcTAaugnQAFintospB6iS01LACiIaQiqOhmkBWA1ja42q44FOt7Sg9ZhcQVgiVXjbd47zovHl9Q/S9mwRHlMUt/zVRqtOle034I8XxN6QrvDY5oS1xaErOwdxKwuE5B5Ef2MH2fcAahBzFBSPd8doQDQJrJXEctKukMBMKwSgtr8KO5b0BHUXHavZOpaoMZvMPMyda9ovwU9sTfHGHImalA2kiegctUgYURMR+rvROb5rqFMmBHPbkfZdGmXHsLsimCbzoLVwfb5hDQAD2zzarrnl25BO96mlCvLYhWNKQGwh3LlzcVrfNaZlRZANAR1wxHj1VqOpAagCOGHWPDfHXTOy5IegNqMapjQPZQEED2cO8g2fqf0GlrVVJRKnaUBZB5mKirN/+uHSriH6M1ESbXxO60BrHA2dBm/VAAdQXQbv2QARzK2p1VMP7LEFoTChLKi2cMwDMMwDMMwDMMwDM38AX9pBJ5BH8zNAAAAAElFTkSuQmCC",
+    Client = "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAACUklEQVR4Xu3c4U7DMAxG0RXx/q9cVG2VprEktuPYsf3dv4hM+DQhwMTjgRBCCCGEEEIIVepY8cWe53m21j2OY8lrRk1tGL2hA6Pdj8aTIxn+lfTzMjW1AzQHWPVoEu8AzeFX3g0iAO3h361ad+dEAEgvNsDqp3T1+rvFArAajtXr7BALAOn3q7/ks2/XykpPNjXyDuAMr3Wn59z1Oa8XOTIAtdGQRx+vljoA4gUA5wDgHACcUwcY3V5GH68WGYBze2kNmTN8zutFjvX3AM4ANaqAQN4BHlmDe8QC8HgisyOwAFq/41ldZgQ2gFdZEUQAHkfRVUYEEYDXUZQRgXUNbeXxZHrtQu3EO+A9j2F4oK9IZQd8NnpvqObwPPA1WwJACQjPVI4gSZpPriamdW4A2jepqAiuAEBwPIJW3aKi7QT3HXBX9XvCNgBVj6OtACoibAdQDWFLgEoI2wJUQdgaoALC9gDZEUIAZEYIA5AVIRRARoRwANkQQgJkQggLkAUhNEAGhPAA0RFSAERGSAMQFSEVQESEdADREFICREJICxAFwe2tiZZZvFVF+q6OEgBXFgiSXVcGwBKBA5H6e8Bn0mNCEnXHlQLgPJkaURDKAeyGUBLAGqFXWQBLhN5RVBrAEqFVeQArhNYuAIBzAHAOAJPN/nAHgIlmh38FAGH38Ck/7fZa9s+7szc7+DvsgFcax0mv1voAcA4Ab63aBb11AeAcAD7S3gWj9QDwpdHQqFHWAUAjyvAkt55/O46qWTnOnZ8LBwBGo/+Fx1gKIYQQQt79AVe0GK65zo+7AAAAAElFTkSuQmCC",
+    Chat = "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAACRUlEQVR4Xu3a23LCMAwEUNLp//8ynTxkCgwhWrG2ZGnPK66JdzG50NtNRERERERERERERESq20Yu8H6/30fOP9O2bUOyok9aKfQzzDJoBXQI/hWjiB/GNu4Y/o6x7q92AOMAqvDuBvcOUPjPvHm4CxAOVwHetqvz5AIX4HmTTtB8fkeH4z05ZYKGioCugpADqRD8qxHrh7+CLCqGvxuxLnoBIw4yE/b6zAUg20/sd8nmAizYn46smOukFiA4FRBMBQRTAcFUQLDhjyLOvLus9V5dZJ3LImQHnN1TeO41ss5lNb2Aq5CvXn90Nfbq9VFzIaYWYA3EMs4yZmcZZxljnQs1rQDrIg+fxmedy2NaAfKeCgimAoKpgGDTCkBvsj6NzzqXx7QCdtbgLOMsY6zvyZwLNbUASyDWMDLPhZhewKfgkPAPZ38TPZdV2MM4T0Bnss5lEbID5J8KCKYCglELQB+SrYq5TnMBzBNdB9a8zAVYMT8dGbHXRy9gxz7ILEasC/r3dE+41q2YGRo8subhN2LowXcDfwUh7XaE5gMXsEPfpAtPLq4ChMddgKftyrx5wFdB73Q+0XqDP7h3wKNvD2JVjHVTdsCjDruBEfyBXkDVMpihP317zN7+7B0yKphZKOeAKKuHv1u2gArhL1tAlfCXLKBS+MsVUC38pQqoGP4yBVQNf4kCKoefvoDq4acuoEP4aQvoEn7KAjqFn66AbuGnKqBj+GkK6Bp+igI6hx9eQPfwQwtQ+EHYP0mKiIiIiIiIQP4AlLzo162KzdMAAAAASUVORK5CYII=",
+    Command = "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAACEUlEQVR4Xu3a2VKEMBCF4cHy/V8Zi5pCHbZe0p1A8n83XskM56TDoq8XAAAAAAAAAADo3RRxgvM8zxHHeaJpmooyLPrlkYPf8hbhKoDgz1mL+Lo41iHCv2bNx1SA9eCjsuSkLsByULzUeakLQA5VAax+H01u375D71mv/j3QBCwRJ0DzISOGv9Cct5SfWIBE8yV6Vnr+xQWgDAU0RgGNUUBjFNAYBTSWXoB0Hzy61ALW8JefFHEstYAtSthLK+AsbKbhU0oBmpVOEW8pBVhoyupZeAGeQEeehvAClreD3jeEIxYRXsDKW8LCM0VPlVbAgmmQpRbwfxq8E9H7tlSlALalc1ULYFuq+CQs8V4fvFvZXVWfgK3eArVqXoBlW+qxrFsUoL3T6fH5oHkBPYZq0awA7arf6q2wsP8N1SoJkGtAIcLfqzIBBH8utQCCl6VdhAlfJ3wCCN4mvIDlTsVaQsTdjfUzPSK+51baFqSVcVJPklKAJlTv29DepBSwvmA7CovgP6UVcBZ+byu4VGoB61bEqj+XWsDVVoS39AJwjQIaC38Qa0Vz63tHTEBjFNAYBTRWXECNl2B3Vnr+YgGai1vpl3gqzXlL+YXdBWm+DPbECeBp1k9a/TwJ34BqApgCO83qN0+A9qCjs+SknoCV5eAjsuZT9AcS7nz+WIP/XdARq3TkIrzBAwAAAAAAAABQ0Q/5ivSGkZwecQAAAABJRU5ErkJggg==",
 }
 
 local function decodeBase64(text)
@@ -6207,6 +6231,20 @@ local PieceIconData = {
     q = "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",
     k = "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",
 }
+-- Cache filenames for these icons used to be "<name>_<#b64>.png" (length only). That broke on a
+-- real edit (v1.7.341->342): a 1-char fix to Movement's base64 left the length unchanged, so the
+-- stale corrupted PNG already on disk from the old run was never rewritten -- isfile(path) saw it
+-- already there and skipped writefile entirely, so the "fix" silently kept loading the old bytes.
+-- Fixed by keying the filename on a real content hash (djb2-style) instead of just the length, so
+-- any future change to an icon's bytes -- even one that happens to keep the same length -- gets a
+-- new filename and is written fresh.
+local function b64Hash(s)
+    local h = 5381
+    for i = 1, #s do
+        h = (h * 33 + s:byte(i)) % 2147483647
+    end
+    return h
+end
 local pieceIconCache = {}
 local function pieceIconAsset(letter)
     if pieceIconCache[letter] ~= nil then
@@ -6220,7 +6258,7 @@ local function pieceIconAsset(letter)
             local load = getcustomasset or getsynasset
             if not (load and writefile) then error("no writefile/getcustomasset") end
             if makefolder and isfolder and not isfolder(NavIconFolder) then makefolder(NavIconFolder) end
-            local path = NavIconFolder .. "/piece_" .. letter .. "_" .. #b64 .. ".png"
+            local path = NavIconFolder .. "/piece_" .. letter .. "_" .. #b64 .. "_" .. b64Hash(b64) .. ".png"
             if not (isfile and isfile(path)) then writefile(path, decodeBase64(b64)) end
             return load(path)
         end)
@@ -6237,7 +6275,7 @@ local function navIconAsset(name)
         local load = getcustomasset or getsynasset
         if not (load and writefile) then error("no writefile/getcustomasset") end
         if makefolder and isfolder and not isfolder(NavIconFolder) then makefolder(NavIconFolder) end
-        local path = NavIconFolder .. "/nav_" .. name .. "_" .. #b64 .. ".png"
+        local path = NavIconFolder .. "/nav_" .. name .. "_" .. #b64 .. "_" .. b64Hash(b64) .. ".png"
         if not (isfile and isfile(path)) then writefile(path, decodeBase64(b64)) end
         return load(path)
     end)
@@ -6260,7 +6298,7 @@ local function createNavButton(name, order, icon)
     btn.AutoButtonColor = false
     btn.BorderSizePixel = 0
     btn.LayoutOrder = order
-    btn.Visible = not (hideShindoPages and ShindoOnlyPages[name]) and not (hideNonChessPages and name ~= "Home" and name ~= "Chess") and not (hideChessPage and name == "Chess")
+    btn.Visible = not (hideShindoPages and ShindoOnlyPages[name]) and not (hideNonChessPages and name ~= "Home" and name ~= "Chess") and not (hideChessPage and name == "Chess") and not (hideUniversalPage and UniversalPages[name]) and not (hidePlayerEspForUniversal and (name == "Player" or name == "ESP"))
     btn.Parent = navContainer
     Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 7)
     local textPad = Instance.new("UIPadding", btn)
@@ -6374,7 +6412,7 @@ local function createCard(parent, title, order)
     return card, body
 end
 
-local function createToggle(parent, label, order, getState, setState, gated, desc)
+local function createToggle(parent, label, order, getState, setState, gated, desc, labelColor)
     local row = Instance.new("TextButton")
     row.Name = label
     row.Size = UDim2.new(1, 0, 0, desc and 52 or 36)
@@ -6398,7 +6436,7 @@ local function createToggle(parent, label, order, getState, setState, gated, des
     nameLabel.Position = UDim2.fromOffset(12, 0)
     nameLabel.BackgroundTransparency = 1
     nameLabel.Text = label
-    nameLabel.TextColor3 = Theme.Text
+    nameLabel.TextColor3 = labelColor or Theme.Text
     nameLabel.Font = Enum.Font.GothamMedium
     nameLabel.TextSize = 12
     nameLabel.TextXAlignment = Enum.TextXAlignment.Left
@@ -6442,7 +6480,7 @@ local function createToggle(parent, label, order, getState, setState, gated, des
             status.TextColor3 = Theme.TextMuted
             return
         end
-        nameLabel.TextColor3 = Theme.Text
+        nameLabel.TextColor3 = labelColor or Theme.Text
         if on then
             status.Text = "ON"
             status.BackgroundColor3 = Theme.On
@@ -6621,8 +6659,19 @@ do
     local statusRight = createInfoRow(body, "Status", "Active", 1)
     statusRight.TextColor3 = Theme.Success
     local gameNames = { shindo = "Shindo Life", mm2 = "Murder Mystery 2" }
-    local gameRight = createInfoRow(body, "Game", gameNames[Config.Game] or "Unknown", 2)
+    -- A game the hub has its own pages for keeps its fixed name; anything else shows the real Roblox
+    -- place name. If the early lookup timed out (Config.PlaceName nil) it is fetched again here in the
+    -- background and the row updates when it returns; "Unknown" only if Roblox gives no name at all.
+    local gameRight = createInfoRow(body, "Game", gameNames[Config.Game] or Config.PlaceName or "Detecting...", 2)
     gameRight.TextColor3 = Theme.Accent
+    if not gameNames[Config.Game] and not Config.PlaceName then
+        task.spawn(function()
+            local okN, info = pcall(function() return game:GetService("MarketplaceService"):GetProductInfo(game.PlaceId) end)
+            local nm = okN and type(info) == "table" and type(info.Name) == "string" and info.Name ~= "" and info.Name or nil
+            Config.PlaceName = nm
+            if gameRight and gameRight.Parent then gameRight.Text = nm or "Unknown" end
+        end)
+    end
 
     local rows, order = {}, 0
     local card2, body2 = createCard(homePage, "Quick Status", 2)
@@ -6643,7 +6692,7 @@ do
     end
 
     local refresh
-    if Config.Game == "shindo" or Config.Game == "unknown" then
+    if Config.Game == "shindo" then
         addRow("Auto Quest"); addRow("Scroll Stealer"); addRow("Flight"); addRow("Mentor")
         addRow("Village"); addRow("Y Pos"); addRow("Mentor Step")
         refresh = function(root)
@@ -9077,7 +9126,11 @@ local miscPage = createPage("Misc")
 createNavButton("Chess", 10, "♟")
 local chessPage = createPage("Chess")
 
-do
+-- Wrapped as an immediately-invoked function (not a plain do-block): this section alone declares
+-- 50+ locals, and Luau's main-chunk register budget is a single shared 200-slot pool across every
+-- top-level do-block, not reset per block. A real function call gets its own fresh register file,
+-- which is what fixed the "Out of local registers... exceeded limit 200" compile error.
+;(function()
     local card, body = createCard(chessPage, "Chess", 1)
 
     local activeAdapter -- forward-declared: assigned below, but renderBoard/refresh (defined first) already call it
@@ -9671,7 +9724,996 @@ do
             task.wait(2)
         end
     end)
-end
+end)()
+
+-- ===================== UNIVERSAL (any game with no dedicated page) =====================
+-- For a game that isn't Shindo Life, MM2, or a detected chess game: six top-level tabs instead of
+-- one nested page, and self-contained -- Movement/Visual carry their own Fly/Noclip/Speed/Infinite
+-- Jump/ESP Players/Fullbright controls directly (the generic Player and ESP pages hide for an
+-- unsupported game, see hidePlayerEspForUniversal, so nothing here just points at a hidden tab).
+-- Plus a small Infinite-Yield-style command bar (same idea -- type a name, it runs; aliases, a
+-- prefix-free bar, a "cmds" list). Every command here is pure client-side Roblox API: nothing
+-- about any specific game is assumed.
+createNavButton("Movement", 11, "🏃")
+local uMovementPage = createPage("Movement")
+createNavButton("Visual", 12, "👁")
+local uVisualPage = createPage("Visual")
+createNavButton("Teleport", 13, "🌀")
+local uTeleportPage = createPage("Teleport")
+createNavButton("Client", 14, "🛠")
+local uClientPage = createPage("Client")
+createNavButton("Chat", 15, "💬")
+local uChatPage = createPage("Chat")
+createNavButton("Command", 16, "⌨")
+local uCommandPage = createPage("Command")
+
+-- Also wrapped as an IIFE, same reason as the Chess block above: this section alone declares 25+
+-- locals shared across all six Universal tabs, and do-blocks don't get their own register budget.
+;(function()
+    Config.Universal = {
+        Prefix = ";",
+        -- Client-side anticheat evasion. Nothing here comes from a captured game: these are ASSUMPTIONS,
+        -- edit them per game. SpoofWalkSpeed is Roblox's stock default (16); a game with its own base
+        -- speed needs its real value here. FlagRemotePatterns are lowercase substrings matched against
+        -- RemoteEvent/RemoteFunction names that the game's OWN scripts fire; a hit is dropped.
+        SpoofWalkSpeed = 16,
+        FlagRemotePatterns = { "anticheat", "anti-cheat", "anti_cheat", "cheater", "exploit", "flagplayer", "banplayer", "kickplayer", "reportcheat" },
+    }
+    local UState = { God = false, Xray = false, AntiAfk = false, AntiKick = false, FpsCap = nil, Jerk = false, Spoof = false, BlockFlags = false }
+    local UCmds, UAliasOf = {}, {}
+
+    local function Uaddcmd(name, aliases, fn, desc)
+        UCmds[name] = { fn = fn, desc = desc or "" }
+        for _, a in ipairs(aliases or {}) do UAliasOf[a] = name end
+    end
+
+    local function Ufind(name)
+        return UCmds[name] or UCmds[UAliasOf[name]]
+    end
+
+    local lastResultRow -- forward-declared: the Command tab's status row, set below
+
+    local function Urun(line)
+        line = line:gsub("^%s+", ""):gsub("%s+$", "")
+        if line == "" then return end
+        local parts = {}
+        for w in line:gmatch("%S+") do parts[#parts + 1] = w end
+        local name = table.remove(parts, 1):lower()
+        local cmd = Ufind(name)
+        if not cmd then
+            if lastResultRow then lastResultRow.Text = "unknown command: " .. name .. " (try \"cmds\")" end
+            return
+        end
+        local ok, msg = pcall(cmd.fn, parts)
+        if lastResultRow then
+            if not ok then
+                lastResultRow.Text = name .. ": error -- " .. tostring(msg)
+            elseif type(msg) == "string" then
+                lastResultRow.Text = name .. ": " .. msg
+            else
+                lastResultRow.Text = name .. ": done"
+            end
+        end
+    end
+
+    -- ----- generic client features new to this page -----
+    local function godLoop()
+        while Alive do
+            if UState.God then
+                local _, hum = getRoot()
+                if hum and hum.Health < hum.MaxHealth then pcall(function() hum.Health = hum.MaxHealth end) end
+            end
+            task.wait(0.1)
+        end
+    end
+    task.spawn(godLoop)
+
+    -- Jerk (ported from Infinite Yield's `jerk`): gives you a Tool; while it is equipped, a short
+    -- looped slice of a stock Roblox animation plays. Animation ids, the 0.6 start, the 0.65 (R6) /
+    -- 0.7 (R15) stop points and the 0.65 / 0.7 speeds are IY's own values, copied as-is.
+    -- Differences from IY: one Tool at a time (IY stacks a new one per run), and the loop ends on
+    -- unjerk, death, or the Tool being destroyed instead of running forever.
+    local JERK_ANIM = { R6 = "rbxassetid://72042024", R15 = "rbxassetid://698251653" }
+    local jerkTool
+    local function setJerk(on)
+        if not on then
+            UState.Jerk = false
+            local t = jerkTool
+            jerkTool = nil
+            if t then pcall(function() t:Destroy() end) end
+            return true
+        end
+        if jerkTool then UState.Jerk = true; return true end
+        local c = LocalPlayer.Character
+        local hum = c and c:FindFirstChildOfClass("Humanoid")
+        local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
+        if not hum or not backpack then return false, "no character/backpack yet" end
+
+        local tool = Instance.new("Tool")
+        tool.Name = "Jerk"
+        tool.ToolTip = "Equip to play the animation"
+        tool.RequiresHandle = false
+        tool.Parent = backpack
+        jerkTool = tool
+        UState.Jerk = true
+
+        local active, track = false, nil
+        local function stopTrack()
+            active = false
+            if track then pcall(function() track:Stop() end); track = nil end
+        end
+        local function cleanup()
+            stopTrack()
+            if jerkTool == tool then jerkTool = nil; UState.Jerk = false end
+        end
+        tool.Equipped:Connect(function() active = true end)
+        tool.Unequipped:Connect(stopTrack)
+        tool.AncestryChanged:Connect(function()
+            if not tool:IsDescendantOf(game) then cleanup() end
+        end)
+        hum.Died:Connect(function() cleanup(); pcall(function() tool:Destroy() end) end)
+
+        task.spawn(function()
+            while Alive and jerkTool == tool do
+                if not active then
+                    task.wait(0.1)
+                else
+                    local isR15 = hum.RigType == Enum.HumanoidRigType.R15
+                    if not track then
+                        local anim = Instance.new("Animation")
+                        anim.AnimationId = isR15 and JERK_ANIM.R15 or JERK_ANIM.R6
+                        local animator = hum:FindFirstChildOfClass("Animator")
+                        local okLoad, t = pcall(function()
+                            return (animator or hum):LoadAnimation(anim)
+                        end)
+                        anim:Destroy()
+                        if not okLoad or not t then
+                            cleanup(); pcall(function() tool:Destroy() end)
+                            return
+                        end
+                        track = t
+                    end
+                    local stopAt = isR15 and 0.7 or 0.65
+                    track:Play()
+                    track:AdjustSpeed(isR15 and 0.7 or 0.65)
+                    track.TimePosition = 0.6
+                    task.wait(0.1)
+                    local guard = 0
+                    while track and active and track.TimePosition < stopAt and guard < 50 do
+                        task.wait(0.1); guard = guard + 1
+                    end
+                    if track then pcall(function() track:Stop() end); track = nil end
+                end
+            end
+            stopTrack()
+        end)
+        return true
+    end
+
+    local xraySaved = {}
+    local function setXray(on)
+        UState.Xray = on
+        if on then
+            for _, v in ipairs(workspace:GetDescendants()) do
+                if v:IsA("BasePart") and v.Transparency < 1 and xraySaved[v] == nil then
+                    xraySaved[v] = v.Transparency
+                    pcall(function() v.Transparency = 0.5 end)
+                end
+            end
+        else
+            for v, t in pairs(xraySaved) do
+                if v.Parent then pcall(function() v.Transparency = t end) end
+            end
+            table.clear(xraySaved)
+        end
+    end
+
+    local antiAfkConn
+    local function setAntiAfk(on)
+        UState.AntiAfk = on
+        if antiAfkConn then antiAfkConn:Disconnect() antiAfkConn = nil end
+        if on then
+            antiAfkConn = track(LocalPlayer.Idled:Connect(function()
+                pcall(function()
+                    local vim = Instance.new("VirtualInputManager")
+                    vim:SendMouseButtonEvent(0, 0, 0, true, game, 0)
+                    vim:SendMouseButtonEvent(0, 0, 0, false, game, 0)
+                    vim:Destroy()
+                end)
+            end))
+        end
+    end
+
+    local antiKickHooked = false
+    local function enableAntiKick()
+        if antiKickHooked then return true, "already on" end
+        if not (hookmetamethod and hookfunction and newcclosure) then
+            return false, "this executor is missing hookmetamethod/hookfunction"
+        end
+        antiKickHooked = true
+        local oldNamecall
+        oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+            local method = getnamecallmethod and getnamecallmethod() or ""
+            if self == LocalPlayer and (method == "Kick" or method == "kick") then
+                return nil
+            end
+            return oldNamecall(self, ...)
+        end))
+        UState.AntiKick = true
+        return true, "on (only blocks a LocalScript's :Kick(), never the server's)"
+    end
+
+    -- Client-side evasion, two independent hooks (each installed once, gated by its UState flag):
+    --  * Spoof: a game LocalScript that READS your Humanoid.WalkSpeed while the hub's speed is on is told
+    --    Config.Universal.SpoofWalkSpeed, and one that reads CanCollide on your own character parts while
+    --    Noclip is on is told true. The hub's own reads (checkcaller) always see the real values.
+    --  * BlockFlags: FireServer/InvokeServer from the game's own scripts on a remote whose name matches
+    --    Config.Universal.FlagRemotePatterns is dropped.
+    -- Limits: both only affect what the CLIENT reports. A server that measures your speed or position itself
+    -- is unaffected, and a name-pattern block can also drop a legitimate remote (turn it off if something breaks).
+    local spoofHooked, flagHooked = false, false
+    local function needHooks()
+        if not (hookmetamethod and newcclosure and checkcaller and getnamecallmethod) then
+            return false, "this executor is missing hookmetamethod/newcclosure/checkcaller/getnamecallmethod"
+        end
+        return true
+    end
+    local function setSpoof(on)
+        if not on then UState.Spoof = false; return true, "off" end
+        if spoofHooked then UState.Spoof = true; return true, "on" end
+        local ok, why = needHooks()
+        if not ok then return false, why end
+        spoofHooked = true
+        local oldIndex
+        oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
+            if UState.Spoof and (key == "WalkSpeed" or key == "CanCollide") and not checkcaller() then
+                local char = LocalPlayer.Character
+                if char and typeof(self) == "Instance" then
+                    if key == "WalkSpeed" and State.Speed and self:IsA("Humanoid") and self:IsDescendantOf(char) then
+                        return Config.Universal.SpoofWalkSpeed
+                    elseif key == "CanCollide" and State.Noclip and self:IsA("BasePart") and self:IsDescendantOf(char) then
+                        return true
+                    end
+                end
+            end
+            return oldIndex(self, key)
+        end))
+        UState.Spoof = true
+        return true, "on (client reads only; a server-side speed/position check still sees the real values)"
+    end
+    local function setBlockFlags(on)
+        if not on then UState.BlockFlags = false; return true, "off" end
+        if flagHooked then UState.BlockFlags = true; return true, "on" end
+        local ok, why = needHooks()
+        if not ok then return false, why end
+        flagHooked = true
+        local oldNc
+        oldNc = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+            if UState.BlockFlags then
+                local method = getnamecallmethod()
+                if (method == "FireServer" or method == "InvokeServer") and not checkcaller() then
+                    local okN, nm = pcall(function() return self.Name end)
+                    if okN and type(nm) == "string" then
+                        local lname = nm:lower()
+                        for _, pat in ipairs(Config.Universal.FlagRemotePatterns) do
+                            if lname:find(pat, 1, true) then
+                                if lastResultRow then lastResultRow.Text = "blocked remote: " .. nm end
+                                return nil
+                            end
+                        end
+                    end
+                end
+            end
+            return oldNc(self, ...)
+        end))
+        UState.BlockFlags = true
+        return true, "on (drops game-script calls to remotes matching Config.Universal.FlagRemotePatterns)"
+    end
+
+    local function doRejoin()
+        local placeId, jobId = game.PlaceId, game.JobId
+        if #Players:GetPlayers() <= 1 then
+            TeleportService:Teleport(placeId, LocalPlayer)
+        else
+            TeleportService:TeleportToPlaceInstance(placeId, jobId, LocalPlayer)
+        end
+    end
+
+    local function doServerHop()
+        local placeId, jobId = game.PlaceId, game.JobId
+        local ok, body = pcall(function()
+            return HttpService:JSONDecode(game:HttpGet("https://games.roblox.com/v1/games/" .. placeId .. "/servers/Public?sortOrder=Desc&limit=100&excludeFullGames=true"))
+        end)
+        if not (ok and body and body.data) then return false, "couldn't reach the server list" end
+        local servers = {}
+        for _, v in ipairs(body.data) do
+            if type(v) == "table" and v.playing and v.maxPlayers and v.playing < v.maxPlayers and v.id ~= jobId then
+                table.insert(servers, v.id)
+            end
+        end
+        if #servers == 0 then return false, "no open server found" end
+        TeleportService:TeleportToPlaceInstance(placeId, servers[math.random(1, #servers)], LocalPlayer)
+        return true, "hopping..."
+    end
+
+    local fpsCapConn
+    local function setFpsCap(fps)
+        if fpsCapConn then fpsCapConn:Disconnect() fpsCapConn = nil end
+        UState.FpsCap = nil
+        if fps and fps > 0 then
+            UState.FpsCap = fps
+            local targetFrameTime = 1 / fps
+            local lastFrame = os.clock()
+            fpsCapConn = track(RunService.RenderStepped:Connect(function()
+                while os.clock() - lastFrame < targetFrameTime do end
+                lastFrame = os.clock()
+            end))
+        end
+    end
+
+    local function setTeam(name)
+        local lname = name:lower()
+        for _, t in ipairs(game:GetService("Teams"):GetChildren()) do
+            if t.Name:lower():find(lname, 1, true) then
+                LocalPlayer.Team = t
+                return true, "now on " .. t.Name
+            end
+        end
+        return false, "no team matching \"" .. name .. "\""
+    end
+
+    -- ----- Fling: the exact same mechanic and config (Config.MM2.Fling.Seconds/Spin) as the MM2
+    -- Combat page's fling (flingOnce, line ~5371) -- your root snaps to the target's every frame and
+    -- spins for Config.MM2.Fling.Seconds, then you're put back where you started. Copied rather than
+    -- called directly: T3.mm2's functions are only assigned when Config.Game == "mm2" (see the `if
+    -- Config.Game == "mm2" then` gate around line 5027), and Universal only shows for every OTHER
+    -- game, so T3.mm2.flingRole etc. don't exist here to call. Same numbers, same technique, honest
+    -- about why it's a copy and not a direct call.
+    local flingState = { token = 0 }
+    local function flingPlayerOnce(plr, token)
+        local c = plr and plr.Character
+        local hum = c and c:FindFirstChildOfClass("Humanoid")
+        local targetRoot = c and c:FindFirstChild("HumanoidRootPart")
+        local myRoot = getRoot()
+        if not (hum and hum.Health > 0 and targetRoot and myRoot) then return end
+        local back = myRoot.CFrame
+        local noclipWas = State.Noclip
+        State.Noclip = false
+        pcall(function()
+            for _, d in ipairs(c:GetChildren()) do
+                if d:IsA("BasePart") then d.CanCollide = true end
+            end
+            local t0 = os.clock()
+            while Alive and token == flingState.token and os.clock() - t0 < Config.MM2.Fling.Seconds do
+                local r = getRoot()
+                local tr = c:FindFirstChild("HumanoidRootPart")
+                if not (r and tr) then break end
+                r.CFrame = tr.CFrame
+                r.AssemblyAngularVelocity = Vector3.new(0, Config.MM2.Fling.Spin, 0)
+                r.AssemblyLinearVelocity = Vector3.zero
+                RunService.Heartbeat:Wait()
+            end
+        end)
+        local r2 = getRoot()
+        if r2 then
+            r2.AssemblyAngularVelocity = Vector3.zero
+            r2.AssemblyLinearVelocity = Vector3.zero
+            r2.CFrame = back
+        end
+        State.Noclip = noclipWas
+    end
+    local function flingPlayer(p)
+        if not p or p == LocalPlayer or p.Parent ~= Players then return false, "player left" end
+        flingState.token += 1
+        local tok = flingState.token
+        flingState.target = p
+        task.spawn(function()
+            flingPlayerOnce(p, tok)
+            if flingState.token == tok then flingState.target = nil end
+        end)
+        return true, "flinging " .. p.Name
+    end
+    local function flingPlayerByName(partial)
+        local lname = (partial or ""):lower()
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LocalPlayer and p.Name:lower():find(lname, 1, true) then
+                return flingPlayer(p)
+            end
+        end
+        return false, "no player matching \"" .. (partial or "") .. "\""
+    end
+
+    -- a one-shot action button, same look as a toggle row but no ON/OFF state
+    local function actionButton(parent, label, order, onClick, desc)
+        local row = Instance.new("TextButton")
+        row.Size = UDim2.new(1, 0, 0, desc and 52 or 36)
+        row.BackgroundColor3 = Theme.Surface
+        row.BackgroundTransparency = 0.15
+        row.Text = ""
+        row.AutoButtonColor = false
+        row.BorderSizePixel = 0
+        row.LayoutOrder = order or 0
+        row.Parent = parent
+        Instance.new("UICorner", row).CornerRadius = UDim.new(0, 7)
+        local nameLabel = Instance.new("TextLabel")
+        nameLabel.Size = UDim2.new(1, -16, desc and 0 or 1, desc and 20 or 0)
+        nameLabel.Position = UDim2.fromOffset(12, desc and 7 or 0)
+        nameLabel.BackgroundTransparency = 1
+        nameLabel.Text = label
+        nameLabel.TextColor3 = Theme.Accent
+        nameLabel.Font = Enum.Font.GothamMedium
+        nameLabel.TextSize = 12
+        nameLabel.TextXAlignment = Enum.TextXAlignment.Left
+        nameLabel.Parent = row
+        if desc then
+            local descLabel = Instance.new("TextLabel")
+            descLabel.Size = UDim2.new(1, -16, 0, 18)
+            descLabel.Position = UDim2.fromOffset(12, 27)
+            descLabel.BackgroundTransparency = 1
+            descLabel.Text = desc
+            descLabel.TextColor3 = Theme.TextDim
+            descLabel.Font = Enum.Font.Gotham
+            descLabel.TextSize = 10
+            descLabel.TextXAlignment = Enum.TextXAlignment.Left
+            descLabel.TextWrapped = true
+            descLabel.Parent = row
+        end
+        row.MouseEnter:Connect(function() row.BackgroundColor3 = Theme.SurfaceHover end)
+        row.MouseLeave:Connect(function() row.BackgroundColor3 = Theme.Surface end)
+        row.MouseButton1Click:Connect(onClick)
+        return row
+    end
+
+    -- a labelled textbox + Set button, for a single numeric or text field
+    local function fieldRow(parent, label, order, placeholder, onSet)
+        local row = Instance.new("Frame")
+        row.Size = UDim2.new(1, 0, 0, 36)
+        row.BackgroundColor3 = Theme.Surface
+        row.BackgroundTransparency = 0.15
+        row.BorderSizePixel = 0
+        row.LayoutOrder = order or 0
+        row.Parent = parent
+        Instance.new("UICorner", row).CornerRadius = UDim.new(0, 7)
+        local nameLabel = Instance.new("TextLabel")
+        nameLabel.Size = UDim2.new(0.4, -8, 1, 0)
+        nameLabel.Position = UDim2.fromOffset(12, 0)
+        nameLabel.BackgroundTransparency = 1
+        nameLabel.Text = label
+        nameLabel.TextColor3 = Theme.Text
+        nameLabel.Font = Enum.Font.GothamMedium
+        nameLabel.TextSize = 12
+        nameLabel.TextXAlignment = Enum.TextXAlignment.Left
+        nameLabel.Parent = row
+        local box = Instance.new("TextBox")
+        box.Size = UDim2.new(0.6, -70, 0, 24)
+        box.Position = UDim2.new(0.4, 0, 0.5, -12)
+        box.BackgroundColor3 = Theme.Background
+        box.Text = ""
+        box.PlaceholderText = placeholder or ""
+        box.TextColor3 = Theme.Text
+        box.PlaceholderColor3 = Theme.TextMuted
+        box.Font = Enum.Font.Gotham
+        box.TextSize = 12
+        box.ClearTextOnFocus = false
+        box.BorderSizePixel = 0
+        box.Parent = row
+        Instance.new("UICorner", box).CornerRadius = UDim.new(0, 5)
+        local setBtn = Instance.new("TextButton")
+        setBtn.Size = UDim2.new(0, 56, 0, 24)
+        setBtn.Position = UDim2.new(1, -60, 0.5, -12)
+        setBtn.BackgroundColor3 = Theme.Accent
+        setBtn.Text = "Set"
+        setBtn.TextColor3 = Color3.new(0, 0, 0)
+        setBtn.Font = Enum.Font.GothamBold
+        setBtn.TextSize = 12
+        setBtn.AutoButtonColor = true
+        setBtn.BorderSizePixel = 0
+        setBtn.Parent = row
+        Instance.new("UICorner", setBtn).CornerRadius = UDim.new(0, 5)
+        setBtn.MouseButton1Click:Connect(function() onSet(box.Text) end)
+        return row, box
+    end
+
+    -- ===== Movement tab: Fly/Noclip/Speed/Infinite Jump live here directly (same systems the
+    -- Player page uses elsewhere), plus God Mode and Reset which are new to Universal. =====
+    do
+        local _, body = createCard(uMovementPage, "Movement", 1)
+        createToggle(body, "Flight", 1, function() return State.Fly end, function(v)
+            State.Fly = v
+            if v then startFly() else stopFly() end
+        end)
+        createValueRow(body, "Flight Speed", function() return Config.FlySpeed end, function(v) Config.FlySpeed = v end, 5, 10, 300, 2)
+        createToggle(body, "Noclip", 3, function() return State.Noclip end, function(v)
+            State.Noclip = v
+        end)
+        createToggle(body, "Speed", 4, function() return State.Speed end, function(v)
+            State.Speed = v
+            if not v then
+                local _, hum = getRoot()
+                if hum then hum.WalkSpeed = defaultWalkSpeed end
+            end
+        end)
+        createValueRow(body, "Speed Value", function() return Config.WalkSpeed end, function(v) Config.WalkSpeed = v end, 2, 1, 200, 5)
+        createToggle(body, "Infinite Jump", 6, function() return State.InfiniteJump end, function(v)
+            State.InfiniteJump = v
+        end)
+        createToggle(body, "God Mode", 7, function() return UState.God end, function(v) UState.God = v end, nil, "Locks your health at max")
+        actionButton(body, "Reset / Respawn", 8, function()
+            local _, hum = getRoot()
+            if hum then hum.Health = 0 end
+        end)
+    end
+
+    -- ===== Visual tab: ESP Players/Fullbright live here directly, plus Xray which is new. =====
+    do
+        local _, body = createCard(uVisualPage, "Visual", 1)
+        createToggle(body, "ESP Players", 1, function() return State.ESP.Players end, function(v)
+            State.ESP.Players = v
+        end)
+        createToggle(body, "Fullbright", 2, function() return State.Fullbright end, function(v)
+            State.Fullbright = v
+        end)
+        createToggle(body, "Xray", 3, function() return UState.Xray end, function(v) setXray(v) end, nil, "Makes solid parts see-through (one pass; new parts added later aren't caught)")
+    end
+
+    -- ===== Teleport tab =====
+    do
+        local _, body = createCard(uTeleportPage, "Teleport To Player", 1)
+        local list = Instance.new("Frame")
+        list.Size = UDim2.new(1, 0, 0, 0)
+        list.AutomaticSize = Enum.AutomaticSize.Y
+        list.BackgroundTransparency = 1
+        list.LayoutOrder = 1
+        list.Parent = body
+        local listLayout = Instance.new("UIListLayout", list)
+        listLayout.Padding = UDim.new(0, 4)
+        local rows = {}
+        local function rebuild()
+            for _, r in pairs(rows) do r:Destroy() end
+            rows = {}
+            for i, p in ipairs(Players:GetPlayers()) do
+                if p ~= LocalPlayer then
+                    local row = actionButton(list, p.Name, i, function()
+                        T3.tpToPlayer(p)
+                    end)
+                    rows[p] = row
+                end
+            end
+        end
+        rebuild()
+        track(Players.PlayerAdded:Connect(rebuild))
+        track(Players.PlayerRemoving:Connect(rebuild))
+
+        local _, body2 = createCard(uTeleportPage, "Teleport To Position", 2)
+        local xBox, yBox, zBox
+        local row = Instance.new("Frame")
+        row.Size = UDim2.new(1, 0, 0, 30)
+        row.BackgroundTransparency = 1
+        row.LayoutOrder = 1
+        row.Parent = body2
+        local rowLayout = Instance.new("UIListLayout", row)
+        rowLayout.FillDirection = Enum.FillDirection.Horizontal
+        rowLayout.Padding = UDim.new(0, 6)
+        local function coordBox(ph)
+            local b = Instance.new("TextBox")
+            b.Size = UDim2.new(0, 70, 0, 28)
+            b.BackgroundColor3 = Theme.Background
+            b.PlaceholderText = ph
+            b.Text = ""
+            b.TextColor3 = Theme.Text
+            b.PlaceholderColor3 = Theme.TextMuted
+            b.Font = Enum.Font.Gotham
+            b.TextSize = 12
+            b.ClearTextOnFocus = false
+            b.BorderSizePixel = 0
+            b.Parent = row
+            Instance.new("UICorner", b).CornerRadius = UDim.new(0, 5)
+            return b
+        end
+        xBox, yBox, zBox = coordBox("X"), coordBox("Y"), coordBox("Z")
+        local goBtn = Instance.new("TextButton")
+        goBtn.Size = UDim2.new(0, 56, 0, 28)
+        goBtn.BackgroundColor3 = Theme.Accent
+        goBtn.Text = "Go"
+        goBtn.TextColor3 = Color3.new(0, 0, 0)
+        goBtn.Font = Enum.Font.GothamBold
+        goBtn.TextSize = 12
+        goBtn.BorderSizePixel = 0
+        goBtn.Parent = row
+        Instance.new("UICorner", goBtn).CornerRadius = UDim.new(0, 5)
+        goBtn.MouseButton1Click:Connect(function()
+            Urun("tppos " .. xBox.Text .. " " .. yBox.Text .. " " .. zBox.Text)
+        end)
+    end
+
+    -- ===== Client tab =====
+    do
+        local _, body = createCard(uClientPage, "Client", 1)
+        createToggle(body, "Anti AFK", 1, function() return UState.AntiAfk end, function(v) setAntiAfk(v) end)
+        -- same OFF/ON rows as the rest of the tab; one-shot actions show ON for a moment after the click
+        local function flashRow(label, order, action, desc)
+            local flash = false
+            createToggle(body, label, order, function() return flash end, function(v)
+                if not v then return end
+                flash = true
+                task.delay(1, function() flash = false end)
+                action()
+            end, nil, desc)
+        end
+        createToggle(body, "Enable Anti Kick", 2, function() return UState.AntiKick end, function(v)
+            if not v then return end
+            local ok, msg = enableAntiKick()
+            if lastResultRow then lastResultRow.Text = "antikick: " .. tostring(msg) end
+        end, nil, "One-way: blocks a LocalScript's :Kick() on you, no off switch (same as IY)")
+        createToggle(body, "Spoof Speed / Noclip Reads", 7, function() return UState.Spoof end, function(v)
+            local ok, msg = setSpoof(v)
+            if lastResultRow then lastResultRow.Text = "spoof: " .. tostring(msg) end
+        end, nil, "Game scripts that read your WalkSpeed or noclip collision see normal values. Client-side only.")
+        createToggle(body, "Block Flag Remotes", 8, function() return UState.BlockFlags end, function(v)
+            local ok, msg = setBlockFlags(v)
+            if lastResultRow then lastResultRow.Text = "blockflags: " .. tostring(msg) end
+        end, nil, "Drops game-script calls to anticheat-named remotes (list in Config.Universal). Can drop legit ones.")
+        flashRow("Rejoin", 3, doRejoin)
+        flashRow("Server Hop", 4, function()
+            local ok, err = doServerHop()
+            if lastResultRow and not ok then lastResultRow.Text = "serverhop: " .. tostring(err) end
+        end)
+        fieldRow(body, "FPS Cap", 5, "e.g. 60", function(text)
+            local n = tonumber(text)
+            if n then setFpsCap(n) end
+        end)
+        flashRow("Remove FPS Cap", 6, function() setFpsCap(nil) end)
+    end
+
+    -- ===== Chat tab =====
+    do
+        local _, body = createCard(uChatPage, "Chat", 1)
+        local sayBox
+        local row = Instance.new("Frame")
+        row.Size = UDim2.new(1, 0, 0, 30)
+        row.BackgroundTransparency = 1
+        row.LayoutOrder = 1
+        row.Parent = body
+        local rowLayout = Instance.new("UIListLayout", row)
+        rowLayout.FillDirection = Enum.FillDirection.Horizontal
+        rowLayout.Padding = UDim.new(0, 6)
+        sayBox = Instance.new("TextBox")
+        sayBox.Size = UDim2.new(1, -66, 0, 28)
+        sayBox.BackgroundColor3 = Theme.Background
+        sayBox.PlaceholderText = "Message to send"
+        sayBox.Text = ""
+        sayBox.TextColor3 = Theme.Text
+        sayBox.PlaceholderColor3 = Theme.TextMuted
+        sayBox.Font = Enum.Font.Gotham
+        sayBox.TextSize = 12
+        sayBox.ClearTextOnFocus = false
+        sayBox.BorderSizePixel = 0
+        sayBox.Parent = row
+        Instance.new("UICorner", sayBox).CornerRadius = UDim.new(0, 5)
+        local sendBtn = Instance.new("TextButton")
+        sendBtn.Size = UDim2.new(0, 60, 0, 28)
+        sendBtn.BackgroundColor3 = Theme.Accent
+        sendBtn.Text = "Send"
+        sendBtn.TextColor3 = Color3.new(0, 0, 0)
+        sendBtn.Font = Enum.Font.GothamBold
+        sendBtn.TextSize = 12
+        sendBtn.BorderSizePixel = 0
+        sendBtn.Parent = row
+        Instance.new("UICorner", sendBtn).CornerRadius = UDim.new(0, 5)
+        sendBtn.MouseButton1Click:Connect(function()
+            if sayBox.Text ~= "" then sendChat(sayBox.Text) end
+        end)
+        fieldRow(body, "Team", 2, "team name", function(text)
+            if text ~= "" then setTeam(text) end
+        end)
+    end
+
+    -- ===== Command tab: the IY-style command bar + every command registered above =====
+    Uaddcmd("fly", {}, function() State.Fly = true; startFly(); return "on" end, "Flight (same system as the Movement tab)")
+    Uaddcmd("unfly", {"nofly"}, function() State.Fly = false; stopFly(); return "off" end)
+    Uaddcmd("togglefly", {}, function() State.Fly = not State.Fly; if State.Fly then startFly() else stopFly() end; return State.Fly and "on" or "off" end)
+    Uaddcmd("noclip", {}, function() State.Noclip = true; return "on" end, "Walk through walls (same system as the Movement tab)")
+    Uaddcmd("unnoclip", {"clip"}, function() State.Noclip = false; return "off" end)
+    Uaddcmd("togglenoclip", {}, function() State.Noclip = not State.Noclip; return State.Noclip and "on" or "off" end)
+    Uaddcmd("speed", {"ws", "walkspeed"}, function(a)
+        local n = tonumber(a[1])
+        if not n then return false, "usage: speed <number>" end
+        Config.WalkSpeed = n; State.Speed = true
+        local _, hum = getRoot(); if hum then hum.WalkSpeed = n end
+        return "walkspeed " .. n
+    end, "Set your walk speed (same system as the Movement tab)")
+    Uaddcmd("infjump", {}, function() State.InfiniteJump = true; return "on" end, "Infinite jump")
+    Uaddcmd("uninfjump", {}, function() State.InfiniteJump = false; return "off" end)
+    Uaddcmd("esp", {}, function() State.ESP.Players = true; return "on" end, "Player ESP (same system as the Visual tab)")
+    Uaddcmd("noesp", {"unesp"}, function() State.ESP.Players = false; return "off" end)
+    Uaddcmd("fullbright", {}, function() State.Fullbright = true; return "on" end, "Fullbright (same system as the Visual tab)")
+    Uaddcmd("unfullbright", {}, function() State.Fullbright = false; return "off" end)
+    Uaddcmd("god", {}, function() UState.God = true; return "on (health locked to max)" end, "Locks your health at max")
+    Uaddcmd("ungod", {}, function() UState.God = false; return "off" end)
+    Uaddcmd("jerk", {}, function()
+        local ok, err = setJerk(true)
+        if not ok then return false, err end
+        return "on (equip the Jerk tool from your hotbar)"
+    end, "Gives you a Jerk tool; equip it to play IY's animation loop")
+    Uaddcmd("unjerk", {"nojerk"}, function() setJerk(false); return "off" end)
+    Uaddcmd("reset", {}, function()
+        local _, hum = getRoot()
+        if not hum then return false, "no character" end
+        hum.Health = 0; return "reset"
+    end, "Kills your own character so it respawns")
+    Uaddcmd("xray", {}, function() setXray(true); return "on" end, "See-through workspace (one pass; new parts added later aren't caught)")
+    Uaddcmd("unxray", {"noxray"}, function() setXray(false); return "off" end)
+    Uaddcmd("antiafk", {"antiidle"}, function() setAntiAfk(true); return "on" end, "Nudges input when the game would mark you idle")
+    Uaddcmd("unantiafk", {}, function() setAntiAfk(false); return "off" end)
+    Uaddcmd("antikick", {"clientantikick"}, function() return enableAntiKick() end, "Blocks a LocalScript calling :Kick() on you (one-way, no off switch -- same as IY)")
+    Uaddcmd("rejoin", {"rj"}, function() doRejoin(); return "rejoining..." end, "Rejoins this server")
+    Uaddcmd("spoof", {}, function() return setSpoof(true) end, "Game scripts reading your WalkSpeed / noclip CanCollide see normal values (client-side only)")
+    Uaddcmd("unspoof", {}, function() return setSpoof(false) end)
+    Uaddcmd("blockflags", {}, function() return setBlockFlags(true) end, "Drops game-script FireServer/InvokeServer calls to anticheat-style remote names")
+    Uaddcmd("unblockflags", {}, function() return setBlockFlags(false) end)
+    Uaddcmd("serverhop", {"shop"}, function() return doServerHop() end, "Hops to a different public server")
+    Uaddcmd("fpscap", {"setfpscap"}, function(a)
+        local n = tonumber(a[1])
+        if not n then return false, "usage: fpscap <number>" end
+        setFpsCap(n); return "capped at " .. n
+    end, "Caps your FPS (busy-wait between frames)")
+    Uaddcmd("removefpscap", {"unfpscap"}, function() setFpsCap(nil); return "removed" end)
+    Uaddcmd("chat", {"say"}, function(a) local s = table.concat(a, " "); sendChat(s); return "sent" end, "Sends a chat message as you")
+    Uaddcmd("team", {}, function(a) return setTeam(table.concat(a, " ")) end, "Switches your team by (partial) name")
+    Uaddcmd("fling", {}, function(a) return flingPlayerByName(a[1]) end, "Same fling as MM2's Combat page: your root snaps to theirs and spins for Config.MM2.Fling.Seconds")
+    Uaddcmd("tppos", {"tpposition"}, function(a)
+        local x, y, z = tonumber(a[1]), tonumber(a[2]), tonumber(a[3])
+        if not (x and y and z) then return false, "usage: tppos <x> <y> <z>" end
+        local root = getRoot()
+        if not root then return false, "no character" end
+        root.CFrame = CFrame.new(x, y, z); return "moved"
+    end, "Teleports you to exact coordinates")
+    Uaddcmd("goto", {"to"}, function(a)
+        local name = (a[1] or ""):lower()
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LocalPlayer and p.Name:lower():find(name, 1, true) then
+                local ok, err = T3.tpToPlayer(p)
+                if ok then return "went to " .. p.Name end
+                return false, err
+            end
+        end
+        return false, "no player matching \"" .. (a[1] or "") .. "\""
+    end, "Teleports you next to a player by (partial) name")
+    Uaddcmd("cmds", {"help"}, function()
+        local names = {}
+        for n in pairs(UCmds) do names[#names + 1] = n end
+        table.sort(names)
+        return table.concat(names, ", ")
+    end, "Lists every command")
+
+    do
+        local _, body = createCard(uCommandPage, "Command Bar", 1)
+        local row = Instance.new("Frame")
+        row.Size = UDim2.new(1, 0, 0, 30)
+        row.BackgroundTransparency = 1
+        row.LayoutOrder = 1
+        row.Parent = body
+        local rowLayout = Instance.new("UIListLayout", row)
+        rowLayout.FillDirection = Enum.FillDirection.Horizontal
+        rowLayout.Padding = UDim.new(0, 6)
+        local cmdBox = Instance.new("TextBox")
+        cmdBox.Size = UDim2.new(1, -66, 0, 28)
+        cmdBox.BackgroundColor3 = Theme.Background
+        cmdBox.PlaceholderText = "fly / noclip / speed 30 / cmds ..."
+        cmdBox.Text = ""
+        cmdBox.TextColor3 = Theme.Text
+        cmdBox.PlaceholderColor3 = Theme.TextMuted
+        cmdBox.Font = Enum.Font.Gotham
+        cmdBox.TextSize = 12
+        cmdBox.ClearTextOnFocus = false
+        cmdBox.BorderSizePixel = 0
+        cmdBox.Parent = row
+        Instance.new("UICorner", cmdBox).CornerRadius = UDim.new(0, 5)
+        local runBtn = Instance.new("TextButton")
+        runBtn.Size = UDim2.new(0, 60, 0, 28)
+        runBtn.BackgroundColor3 = Theme.Accent
+        runBtn.Text = "Run"
+        runBtn.TextColor3 = Color3.new(0, 0, 0)
+        runBtn.Font = Enum.Font.GothamBold
+        runBtn.TextSize = 12
+        runBtn.BorderSizePixel = 0
+        runBtn.Parent = row
+        Instance.new("UICorner", runBtn).CornerRadius = UDim.new(0, 5)
+        local function run()
+            if cmdBox.Text ~= "" then Urun(cmdBox.Text); cmdBox.Text = "" end
+        end
+        local function run_cmd(name) Urun(name) end
+        runBtn.MouseButton1Click:Connect(run)
+        cmdBox.FocusLost:Connect(function(enter) if enter then run() end end)
+        lastResultRow = createInfoRow(body, "Last result", "-", 2)
+
+        -- Dropdown browser, same card: only real, wired-up commands -- built straight from UCmds
+        -- (the live registry Urun() dispatches against), so this can never drift out of sync with
+        -- what actually works. The old version listed all 488 Infinite Yield names including 442
+        -- that did nothing when clicked; removed per request -- every row here is a real command.
+        local browseBtn = Instance.new("TextButton")
+        browseBtn.Size = UDim2.new(1, 0, 0, 28)
+        browseBtn.BackgroundColor3 = Theme.Surface
+        browseBtn.Text = "Browse commands  ▾"
+        browseBtn.TextColor3 = Theme.Text
+        browseBtn.Font = Enum.Font.GothamMedium
+        browseBtn.TextSize = 12
+        browseBtn.AutoButtonColor = false
+        browseBtn.BorderSizePixel = 0
+        browseBtn.LayoutOrder = 3
+        browseBtn.Parent = body
+        Instance.new("UICorner", browseBtn).CornerRadius = UDim.new(0, 6)
+
+        local browseList = Instance.new("ScrollingFrame")
+        browseList.Size = UDim2.new(1, 0, 0, 220)
+        browseList.BackgroundColor3 = Theme.Background
+        browseList.BackgroundTransparency = 0.2
+        browseList.BorderSizePixel = 0
+        browseList.ScrollBarThickness = 3
+        browseList.ScrollBarImageColor3 = Theme.Accent
+        browseList.CanvasSize = UDim2.new()
+        browseList.AutomaticCanvasSize = Enum.AutomaticSize.Y
+        browseList.Visible = false
+        browseList.LayoutOrder = 4
+        browseList.Parent = body
+        Instance.new("UICorner", browseList).CornerRadius = UDim.new(0, 6)
+        local browseListLayout = Instance.new("UIListLayout", browseList)
+        browseListLayout.Padding = UDim.new(0, 1)
+        browseListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+
+        -- Commands that are really one on/off switch under two names (fly/unfly, etc.) get ONE real
+        -- toggle row instead of two separate click-to-run rows -- click again and it turns off, same
+        -- switch the rest of the hub already uses. Their "off" half (and the separate togglefly/
+        -- togglenoclip commands, now redundant) is hidden from the list but still callable by typing.
+        local toggleDefs = {
+            fly = { get = function() return State.Fly end, set = function(v) State.Fly = v; if v then startFly() else stopFly() end end },
+            noclip = { get = function() return State.Noclip end, set = function(v) State.Noclip = v end },
+            infjump = { get = function() return State.InfiniteJump end, set = function(v) State.InfiniteJump = v end },
+            esp = { get = function() return State.ESP.Players end, set = function(v) State.ESP.Players = v end },
+            fullbright = { get = function() return State.Fullbright end, set = function(v) State.Fullbright = v end },
+            god = { get = function() return UState.God end, set = function(v) UState.God = v end },
+            xray = { get = function() return UState.Xray end, set = function(v) setXray(v) end },
+            antiafk = { get = function() return UState.AntiAfk end, set = function(v) setAntiAfk(v) end },
+            jerk = { get = function() return UState.Jerk end, set = function(v) setJerk(v) end },
+            spoof = { get = function() return UState.Spoof end, set = function(v) setSpoof(v) end },
+            blockflags = { get = function() return UState.BlockFlags end, set = function(v) setBlockFlags(v) end },
+        }
+        local hiddenFromBrowse = {
+            unfly = true, togglefly = true, unnoclip = true, togglenoclip = true, uninfjump = true,
+            noesp = true, unfullbright = true, ungod = true, unxray = true, unantiafk = true, unjerk = true, unspoof = true, unblockflags = true,
+        }
+
+        local names = {}
+        for n in pairs(UCmds) do
+            if not hiddenFromBrowse[n] then names[#names + 1] = n end
+        end
+        table.sort(names)
+
+        -- Fling picker: clicking "fling" in the list opens this inline player list (kept live on
+        -- join/leave while open); clicking a player flings that exact Player object, not a name match.
+        -- Rows sit at LayoutOrder i*10 and the picker at i*10+1, so it opens directly under "fling".
+        local flingPicker = Instance.new("Frame")
+        flingPicker.Size = UDim2.new(1, 0, 0, 0)
+        flingPicker.AutomaticSize = Enum.AutomaticSize.Y
+        flingPicker.BackgroundTransparency = 1
+        flingPicker.BorderSizePixel = 0
+        flingPicker.Visible = false
+        flingPicker.Parent = browseList
+        local flingPickerLayout = Instance.new("UIListLayout", flingPicker)
+        flingPickerLayout.Padding = UDim.new(0, 1)
+        flingPickerLayout.SortOrder = Enum.SortOrder.LayoutOrder
+        Instance.new("UIPadding", flingPicker).PaddingLeft = UDim.new(0, 14)
+
+        local function rebuildFlingPicker()
+            for _, ch in ipairs(flingPicker:GetChildren()) do
+                if ch:IsA("GuiObject") then ch:Destroy() end
+            end
+            local others = {}
+            for _, p in ipairs(Players:GetPlayers()) do
+                if p ~= LocalPlayer then others[#others + 1] = p end
+            end
+            table.sort(others, function(a, b) return a.Name:lower() < b.Name:lower() end)
+            if #others == 0 then
+                local empty = Instance.new("TextLabel")
+                empty.Size = UDim2.new(1, 0, 0, 22)
+                empty.BackgroundTransparency = 1
+                empty.Text = "no other players in the server"
+                empty.TextColor3 = Theme.TextDim
+                empty.Font = Enum.Font.Gotham
+                empty.TextSize = 11
+                empty.TextXAlignment = Enum.TextXAlignment.Left
+                empty.Parent = flingPicker
+                Instance.new("UIPadding", empty).PaddingLeft = UDim.new(0, 22)
+                return
+            end
+            for idx, p in ipairs(others) do
+                local label = (p.DisplayName ~= p.Name) and (p.DisplayName .. "  (@" .. p.Name .. ")") or p.Name
+                createToggle(flingPicker, label, idx,
+                    function() return flingState.target == p end,
+                    function(v)
+                        if v then
+                            local ok, msg = flingPlayer(p)
+                            if lastResultRow then lastResultRow.Text = "fling: " .. (ok and msg or tostring(msg)) end
+                        else
+                            flingState.token += 1
+                            flingState.target = nil
+                        end
+                    end, nil, nil, Theme.Accent)
+            end
+        end
+        track(Players.PlayerAdded:Connect(function() if flingPicker.Visible then rebuildFlingPicker() end end))
+        track(Players.PlayerRemoving:Connect(function() if flingPicker.Visible then task.defer(rebuildFlingPicker) end end))
+
+        browseBtn.MouseButton1Click:Connect(function()
+            browseList.Visible = not browseList.Visible
+            browseBtn.Text = "Browse " .. #names .. " commands  " .. (browseList.Visible and "▲" or "▾")
+        end)
+        browseBtn.Text = "Browse " .. #names .. " commands  ▾"
+
+        -- Every command is one row with the same OFF/ON badge, so the whole list looks alike:
+        --  * fling: ON while its player list is open; the list rows are the same switches (ON while that player is being flung)
+        --  * one-shot commands (reset, rejoin, serverhop, removefpscap, cmds): click runs it, badge shows ON for a moment
+        --  * commands that need typed arguments: ON while the command bar holds that command; click fills the bar
+        --    ("speed " etc.) and focuses it, click again clears it
+        --  * antikick: ON once enabled (one-way, same as the command: it has no off switch)
+        toggleDefs.fling = {
+            get = function() return flingPicker.Visible end,
+            set = function(v)
+                flingPicker.Visible = v
+                if v then rebuildFlingPicker() end
+            end,
+        }
+        toggleDefs.antikick = {
+            get = function() return UState.AntiKick end,
+            set = function(v) if v then run_cmd("antikick") end end,
+        }
+        for _, cn in ipairs({ "reset", "rejoin", "serverhop", "removefpscap", "cmds" }) do
+            local flash = false
+            toggleDefs[cn] = {
+                get = function() return flash end,
+                set = function(v)
+                    if not v then return end
+                    flash = true
+                    task.delay(1, function() flash = false end)
+                    run_cmd(cn)
+                end,
+            }
+        end
+        for _, cn in ipairs({ "speed", "fpscap", "chat", "team", "tppos", "goto" }) do
+            toggleDefs[cn] = {
+                get = function() return (cmdBox.Text:lower():match("^%s*(%S+)") or "") == cn end,
+                set = function(v)
+                    if v then
+                        cmdBox.Text = cn .. " "
+                        cmdBox:CaptureFocus()
+                    else
+                        cmdBox.Text = ""
+                    end
+                end,
+            }
+        end
+
+        for i, cname in ipairs(names) do
+            local def = toggleDefs[cname]
+            if not def then
+                -- fallback for any command added later: a one-shot row like the ones above
+                local flash = false
+                def = {
+                    get = function() return flash end,
+                    set = function(v)
+                        if not v then return end
+                        flash = true
+                        task.delay(1, function() flash = false end)
+                        run_cmd(cname)
+                    end,
+                }
+            end
+            createToggle(browseList, cname, i * 10, def.get, def.set, nil, nil, Theme.Accent)
+            if cname == "fling" then flingPicker.LayoutOrder = i * 10 + 1 end
+        end
+    end
+end)()
+
 
 -- Teleport to Player: one row per other player in the server (kept live on join/leave); clicking a row moves you next to that player's root part.
 Config.PlayerTP = { Offset = CFrame.new(0, 0, 4), ListHeight = 200 } -- Offset is relative to the target's root part (4 studs along its Z axis), an assumption
