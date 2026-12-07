@@ -106,7 +106,7 @@ local Config = {
     BuildNote = "v1.7.350-anticheat-evasion",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 392 },
+    Version = { Tweaks = 393 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -235,7 +235,10 @@ local Config = {
         -- UNVERIFIED: that the labels stay readable later than 2 s after a talk, and that they do not advance before the talk.
         QuestCheckWait = 2,       -- seconds after talking before the label is read (the snapshot used 2 s)
         MaxRedo        = 3,       -- redos of the same training in a row (label still on it) before the hub pauses
-        RedoPause      = 120,     -- seconds to wait after that before trying again
+        RedoPause      = 30,      -- seconds to wait after that before trying again; the wait ends early as soon as the game's label moves to another training
+        StallSeconds   = 60,      -- self-heal: a training (2, 3, 4) that makes no progress this long sends the hub back to talk to the mentor
+        StallSecondsM1 = 25,      -- same for training 1 (one press per second, so it stalls sooner)
+        DesyncChecks   = 2,       -- self-heal: this many label reads in a row (2 s apart) that disagree with the hub's training abandon it and talk again
         QuestGui = {
             CounterPath   = { "notifui", "keymove", "Tex" },
             ObjectivePath = { "Main", "ingame", "Missionstory", "title" },
@@ -2621,7 +2624,7 @@ local function holdJump(hold)
     local startedAt = os.clock()
     local reported = false
     local untilT = startedAt + hold
-    while Alive and State.Mentor and os.clock() < untilT do
+    while Alive and State.Mentor and not MentorInfo.interrupt and os.clock() < untilT do
         if LocalPlayer:GetAttribute("treejumpready") == true then sawReady = true end
         if Config.Debug and not reported and os.clock() - startedAt >= 0.25 then
             reported = true
@@ -2752,7 +2755,7 @@ local function runTraining2()
         end
     end
     local function stillOn()
-        return Alive and State.Mentor and not State.Grind
+        return Alive and State.Mentor and not State.Grind and not MentorInfo.interrupt
     end
 
     if Config.Debug then
@@ -3187,7 +3190,7 @@ end
 -- Returns true when a throw hit (target gone / replaced / moved), false otherwise, plus a reason.
 function T3.round(lookOnly)
     local t = Config.Mentor.Training3
-    local function stillOn() return Alive and State.Mentor and not State.Grind end
+    local function stillOn() return Alive and State.Mentor and not State.Grind and not MentorInfo.interrupt end
 
     MentorInfo.phase = "t3 looking for target"
     local target
@@ -3347,11 +3350,79 @@ function T3.syncMission(m)
     return nil
 end
 
+-- Self-heal. The loop below is a phase machine; when something went wrong inside a training (a stall, a death, the player
+-- finishing or fixing the training by hand) it used to keep running that phase, or sit in a long pause, and never talked to the
+-- mentor again. This watcher sends it back to "talk" in those cases: no progress for StallSeconds, the character respawned,
+-- or the game's own training label disagrees with the hub's training on DesyncChecks reads in a row. Talking re-takes the
+-- quest and the quest check then follows whatever the game says.
+local TRAINING_PHASES = { m1 = true, t2 = true, t3 = true }
+track(LocalPlayer.CharacterAdded:Connect(function()
+    if State.Mentor and TRAINING_PHASES[MentorInfo.loopPhase or ""] then
+        MentorInfo.interrupt = "character respawned"
+    end
+end))
+task.spawn(function()
+    local lastSig, lastChange = nil, os.clock()
+    local mismatches, nextRead = 0, 0
+    while Alive do
+        task.wait(1)
+        local m = Config.Mentor
+        local ph = MentorInfo.loopPhase
+        if not State.Mentor or State.Grind or not TRAINING_PHASES[ph or ""] or MentorInfo.interrupt then
+            lastSig, lastChange, mismatches = nil, os.clock(), 0
+        else
+            local now = os.clock()
+            local sig = ph .. "|" .. tostring(MentorInfo.loopPresses) .. "|" .. tostring(m.Mission)
+            local _, hum = getRoot()
+            local waiting = (ph == "m1" and not windowFocused) or not (hum and hum.Health > 0)
+            if sig ~= lastSig or waiting then
+                lastSig, lastChange = sig, now
+            elseif now - lastChange > ((ph == "m1") and m.StallSecondsM1 or m.StallSeconds) then
+                MentorInfo.interrupt = string.format("no progress for %d s in %s", math.floor(now - lastChange), ph)
+            end
+            if not MentorInfo.interrupt and now >= nextRead then
+                nextRead = now + 2
+                local n = T3.readQuest()
+                if n and n ~= m.Mission and m.Mission ~= 5 then
+                    mismatches += 1
+                    if mismatches >= m.DesyncChecks then
+                        MentorInfo.interrupt = string.format("game label says training %d, hub is on %d", n, m.Mission)
+                    end
+                else
+                    mismatches = 0
+                end
+            end
+        end
+    end
+end)
+
 task.spawn(function()
     local phase, presses, nextAt = T3.resume and "t5" or "talk", 0, 0
-    local t2Fails = 0
+    local t2Fails, errStreak, pauseCheckAt = 0, 0, 0
     while Alive do
         local m = Config.Mentor
+        MentorInfo.loopPhase, MentorInfo.loopPresses = phase, presses
+        if MentorInfo.interrupt then
+            print("[EggzyMentor] self-heal: " .. tostring(MentorInfo.interrupt) .. " -> back to talking to the mentor")
+            MentorInfo.interrupt = nil
+            if phase ~= "t5" and phase ~= "t5wait" and phase ~= "t5done" then
+                pcall(stopFaceLock)
+                forceReleaseInputs()
+                phase, presses, t2Fails = "talk", 0, 0
+                nextAt = os.clock() + 1
+                MentorInfo.phase = "recovering: talking to the mentor again"
+            end
+        end
+        -- a long pause (training not counted) ends as soon as the game's label moves to another training, e.g. after the player fixed it by hand
+        if State.Mentor and not State.Grind and T3.pauseN and os.clock() >= pauseCheckAt then
+            pauseCheckAt = os.clock() + 2
+            local n = T3.readQuest()
+            if n and n ~= T3.pauseN then
+                print(string.format("[EggzyMentor] pause ended early: the game moved from training %d to %d", T3.pauseN, n))
+                T3.pauseN = nil
+                nextAt = 0
+            end
+        end
         if State.Mentor and m.Mission ~= T3.progress then
             T3.progress = m.Mission
             T3.saveProgress()
@@ -3362,13 +3433,14 @@ task.spawn(function()
                 forceReleaseInputs()
             end
             nextAt = 0
+            T3.redos, T3.pauseN, errStreak = {}, nil, 0
             MentorInfo.phase = "off"
             -- switched off: the chain continues from the saved progress next time (in the fight server it stays on 5)
             m.Mission = (mentorMissionsFolder() == nil) and 5 or T3.progress
         elseif State.Grind then
             MentorInfo.phase = "paused (grind)"
         elseif os.clock() >= nextAt then
-            pcall(function()
+            local okTick, errTick = pcall(function()
                 if m.Mission >= 6 then
                     local okN, nm = pcall(detectMentorName)
                     if okN and nm and T3.progressName and T3.progressName ~= "" and nm ~= T3.progressName then
@@ -3383,6 +3455,7 @@ task.spawn(function()
                 end
                 if phase == "talk" and m.Mission == 5 and mentorMissionsFolder() == nil then phase = "t5" end
                 if phase == "talk" then
+                    T3.pauseN = nil
                     local name, source = detectMentorName()
                     if Config.Debug and (name ~= MentorInfo.name or source ~= MentorInfo.source) then
                         print("[EggzyMentor] mentor:", name, "|", source)
@@ -3420,6 +3493,7 @@ task.spawn(function()
                                 return
                             elseif verdict == "pause" then
                                 phase, presses, nextAt = "talk", 0, os.clock() + m.RedoPause
+                                T3.pauseN, pauseCheckAt = m.Mission, os.clock() + 2
                                 return
                             end
                             phase, presses =(m.Mission == 2 and "t2") or ((m.Mission == 3 or m.Mission == 4) and "t3") or (m.Mission == 5 and "t5wait") or "m1", 0
@@ -3445,11 +3519,18 @@ task.spawn(function()
                     end
                     phase, presses = "t5done", 0
                 elseif phase == "t5done" then
-                    nextAt = os.clock() + 1
+                    -- the fight ended without the boss dying or vanishing (timeout, fight server left, died): try again instead of idling here for good
+                    if m.Mission < 6 then
+                        phase, presses = "talk", 0
+                        nextAt = os.clock() + m.Interval
+                    else
+                        nextAt = os.clock() + 1
+                    end
                 elseif phase == "t2" then
                     local t = m.Training2
                     MentorInfo.phase = string.format("t2 rep %d/%d", presses + 1, t.Repeats)
                     local okRun, arrived = pcall(runTraining2)
+                    if MentorInfo.interrupt then return end
                     if okRun and arrived then
                         presses += 1
                         t2Fails = 0
@@ -3473,6 +3554,7 @@ task.spawn(function()
                     local lookOnly = (m.Mission == 4)
                     local t = lookOnly and m.Training4 or m.Training3
                     local hit, why = T3.round(lookOnly)
+                    if MentorInfo.interrupt then return end
                     if Config.Debug then
                         print(string.format("[EggzyMentor] t3/t4 round %d: done=%s (%s)", presses + 1, tostring(hit), tostring(why)))
                     end
@@ -3524,6 +3606,22 @@ task.spawn(function()
                     end
                 end
             end)
+            if okTick then
+                errStreak = 0
+            else
+                errStreak += 1
+                print("[EggzyMentor] error in phase " .. tostring(phase) .. ": " .. tostring(errTick))
+                nextAt = os.clock() + 1
+                if errStreak >= 3 then
+                    errStreak = 0
+                    if phase ~= "t5" and phase ~= "t5wait" and phase ~= "t5done" then
+                        pcall(stopFaceLock)
+                        forceReleaseInputs()
+                        phase, presses, t2Fails = "talk", 0, 0
+                        print("[EggzyMentor] 3 errors in a row: back to talking to the mentor")
+                    end
+                end
+            end
         end
         task.wait(0.1)
     end
