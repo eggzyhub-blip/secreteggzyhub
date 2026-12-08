@@ -106,7 +106,7 @@ local Config = {
     BuildNote = "v1.7.350-anticheat-evasion",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 405 },
+    Version = { Tweaks = 406 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -13106,7 +13106,23 @@ local chessPage = createPage("Chess")
     -- local Stockfish: stockfish_bridge.py runs the real engine on this PC (GET /bestmove?fen=..&movetime=ms -> {"success":true,"bestmove":"e2e4","continuation":"e2e4 e7e5 ...","depth":24,"cp":31})
     function ON.localsf(fen)
         local cfg = Config.Chess.Online
-        local res, why = ON.request({ Url = string.format("http://127.0.0.1:%d/bestmove?movetime=%d&fen=%s", cfg.LocalPort or 8765, cfg.LocalMoveTime or 1500, ON.urlEncode(fen)), Method = "GET" })
+        -- the game's moves from the start let Stockfish see repetitions (a bare FEN hides them, so it could walk into a threefold repetition when ahead)
+        local movesParam = ""
+        if playedFromStart and #playedSAN > 0 then
+            local okM, uci = pcall(function()
+                local cur, out = Chess.NewGame(), {}
+                for _, text in ipairs(playedSAN) do
+                    local m = Chess.MoveFromSAN(cur, text)
+                    if not m then return nil end
+                    out[#out + 1] = Chess.MoveToUCI(m)
+                    Chess.ApplyMove(cur, m)
+                end
+                if Chess.ToFEN(cur):match("^(%S+ %S+)") ~= fen:match("^(%S+ %S+)") then return nil end
+                return table.concat(out, ",")
+            end)
+            if okM and uci then movesParam = "&moves=" .. uci end
+        end
+        local res, why = ON.request({ Url = string.format("http://127.0.0.1:%d/bestmove?movetime=%d&fen=%s%s", cfg.LocalPort or 8765, cfg.LocalMoveTime or 1500, ON.urlEncode(fen), movesParam), Method = "GET" })
         if not res then return nil, why, false end
         if ON.statusOf(res) ~= 200 then return nil, ON.httpFail(res), false end
         local okJ, data = pcall(function() return HttpServiceChess:JSONDecode(res.Body) end)
@@ -13174,9 +13190,11 @@ local chessPage = createPage("Chess")
                             local moves = res.ucis and #res.ucis > 0 and ON.uciToMoves(state, res.ucis) or nil
                             if moves and #moves > 0 then
                                 st.fails, st.soft = 0, 0
-                                if ON.cacheN >= 300 then ON.cache, ON.cacheN = {}, 0 end
-                                ON.cache[fen] = { pv = moves, src = res.info }
-                                ON.cacheN = ON.cacheN + 1
+                                if src.key ~= "local" then -- the local answer depends on the game history, not just the position
+                                    if ON.cacheN >= 300 then ON.cache, ON.cacheN = {}, 0 end
+                                    ON.cache[fen] = { pv = moves, src = res.info }
+                                    ON.cacheN = ON.cacheN + 1
+                                end
                                 return moves, res.info
                             elseif res.ucis and #res.ucis > 0 then
                                 whyS[#whyS + 1] = src.name .. ": the move " .. tostring(res.ucis[1]) .. " was not legal here"
