@@ -106,7 +106,7 @@ local Config = {
     BuildNote = "v1.7.350-anticheat-evasion",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 393 },
+    Version = { Tweaks = 403 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -4413,8 +4413,10 @@ end
 
 -- ===================== SEARCH =====================
 -- Fast search engine. Internal position: 10x12 mailbox with make/unmake (no board copies), incremental Zobrist hashes, incremental material + piece-square scores.
--- Search: iterative deepening, principal variation search, transposition table, null-move pruning, late move reductions, futility and reverse-futility pruning,
--- check extensions, quiescence search with delta pruning, MVV-LVA / killer / history move ordering, repetition and fifty-move draws inside the search.
+-- Search: iterative deepening with aspiration windows, principal variation search, transposition table, internal iterative deepening, null-move pruning (depth-scaled
+-- reduction), late move reductions from a log table (adjusted by PV node, "improving" and history), late move pruning, futility and reverse-futility pruning,
+-- check extensions, quiescence search with delta pruning and static exchange evaluation (SEE), repetition and fifty-move draws inside the search.
+-- Move ordering: hash move, winning captures (SEE >= 0, by victim), killers, countermove, history with a malus for the quiet moves that failed, losing captures last.
 -- Evaluation: tapered middlegame/endgame piece-square tables (Michniewski's "simplified evaluation function" tables), bishop pair, pawn structure (doubled, isolated,
 -- passed; cached by pawn hash), king pawn shield, insufficient-material draws.
 -- The public API is unchanged: Chess.Search(state, maxDepth, timeSeconds, yieldFn, yieldEvery) returns bestMove, score (centipawns, side to move), completed depth, nodes, pv.
@@ -4605,6 +4607,86 @@ local function attacked(sq, by)
         if p == r or p == q then return true end
     end
     return false
+end
+
+-- ---------- static exchange evaluation ----------
+-- Value of the capture m for the side that makes it, assuming both sides keep recapturing on the target square with their least valuable
+-- attacker (x-rays through removed pieces included) and either side may stop. Works on a temporary copy of the squares it touches.
+local SEEV = { 100, 320, 330, 500, 900, 20000 }
+local seeGain, seeSq, seePc = {}, {}, {}
+
+local function leastAttacker(to, col)
+    if col == 0 then
+        if bd[to - 11] == 1 then return to - 11 end
+        if bd[to - 9] == 1 then return to - 9 end
+    else
+        if bd[to + 11] == 9 then return to + 11 end
+        if bd[to + 9] == 9 then return to + 9 end
+    end
+    local n = col * 8 + 2
+    for i = 1, 8 do
+        local s = to + NOFF[i]
+        if bd[s] == n then return s end
+    end
+    local b, r, q = col * 8 + 3, col * 8 + 4, col * 8 + 5
+    local qsq
+    for i = 1, 4 do
+        local d = BDIR[i]
+        local s = to + d
+        local p = bd[s]
+        while p == 0 do s = s + d; p = bd[s] end
+        if p == b then return s end
+        if p == q then qsq = s end
+    end
+    for i = 1, 4 do
+        local d = RDIR[i]
+        local s = to + d
+        local p = bd[s]
+        while p == 0 do s = s + d; p = bd[s] end
+        if p == r then return s end
+        if p == q then qsq = s end
+    end
+    if qsq then return qsq end
+    local k = col * 8 + 6
+    for i = 1, 8 do
+        local s = to + KOFF[i]
+        if bd[s] == k then return s end
+    end
+    return nil
+end
+
+local function see(m)
+    local from = m % 128
+    local to = (m // 128) % 128
+    local fl = m // 131072
+    if fl == 1 then return 100 end
+    local victim = bd[to]
+    local mover = bd[from]
+    local d = 0
+    seeGain[0] = (victim ~= 0) and SEEV[PTYPE[victim]] or 0
+    local onSq = PTYPE[mover]
+    local removed = 1
+    seeSq[1], seePc[1] = from, mover
+    bd[from] = 0
+    local col = 1 - PCOL[mover]
+    while true do
+        local s = leastAttacker(to, col)
+        if not s then break end
+        d = d + 1
+        seeGain[d] = SEEV[onSq] - seeGain[d - 1]
+        onSq = PTYPE[bd[s]]
+        removed = removed + 1
+        seeSq[removed], seePc[removed] = s, bd[s]
+        bd[s] = 0
+        col = 1 - col
+        if d >= 30 then break end
+    end
+    for i = 1, removed do bd[seeSq[i]] = seePc[i] end
+    while d > 0 do
+        if -seeGain[d - 1] > seeGain[d] then seeGain[d - 1] = -seeGain[d] end
+        d = d - 1
+    end
+    return seeGain[0]
 end
 
 -- ---------- move generation (pseudo-legal) ----------
@@ -4909,6 +4991,7 @@ local function evaluate()
     return s + 8
 end
 
+
 -- ---------- search ----------
 local function checkTime()
     if nodes % 512 == 0 then
@@ -4937,18 +5020,25 @@ local function pickBest(mv, sc, i, n)
     return mv[i]
 end
 
+local curM, evSt, counter, QL = {}, {}, {}, {}
+for i = 0, MAXPLY + 2 do curM[i] = 0; evSt[i] = -INF; QL[i] = {} end
+local LMRT = {}
+for d = 1, 64 do
+    LMRT[d] = {}
+    for mc = 1, 64 do LMRT[d][mc] = math.floor(0.55 + math.log(d) * math.log(mc) / 2.3) end
+end
+
 local function qsearch(alpha, beta, ply)
     pvLen[ply] = ply
     nodes = nodes + 1
     if stop then return 0 end
     checkTime()
-    local stand = evaluate()
+    local stand = evaluate(alpha, beta)
     if ply >= MAXPLY then return stand end
     if stand >= beta then return stand end
     if stand > alpha then alpha = stand end
     local mv, sc = MV[ply], SC[ply]
     local n = gen(ply, true)
-    local us = side
     for i = 1, n do
         local m = pickBest(mv, sc, i, n)
         local from = m % 128
@@ -4960,8 +5050,8 @@ local function qsearch(alpha, beta, ply)
             local capV = (cap ~= 0) and TVAL[PTYPE[cap]] or 100
             if stand + capV + 200 < alpha then
                 skip = true
-            elseif capV < TVAL[PTYPE[bd[from]]] and attacked(to, 1 - us) then
-                skip = true -- clearly losing capture: the target is defended by something worth less
+            elseif cap ~= 0 and capV < TVAL[PTYPE[bd[from]]] and see(m) < 0 then
+                skip = true -- loses material in the exchange on that square
             end
         end
         if not skip then
@@ -5019,14 +5109,21 @@ local function search(depth, alpha, beta, ply, pvNode, nullOK)
     end
 
     local ev = 0
+    local improving = false
     if not inCheck then
         ev = evaluate()
-        if not pvNode and depth <= 3 and ev - 110 * depth >= beta and beta > -MATE_T and beta < MATE_T then return ev end
+        evSt[ply] = ev
+        if ply >= 2 then
+            local pe = evSt[ply - 2]
+            improving = pe > -INF and ev > pe
+        end
+        if not pvNode and depth <= 4 and ev - (110 * depth - (improving and 50 or 0)) >= beta and beta > -MATE_T and beta < MATE_T then return ev end
         if nullOK and not pvNode and depth >= 3 and ev >= beta then
             local hasPieces
             if us == 0 then hasPieces = cnt[2] + cnt[3] + cnt[4] + cnt[5] > 0 else hasPieces = cnt[10] + cnt[11] + cnt[12] + cnt[13] > 0 end
             if hasPieces then
-                local R = 2 + depth // 4
+                local R = 2 + depth // 4 + math.min(2, (ev - beta) // 200)
+                curM[ply] = 0
                 makeNull()
                 local score = -search(depth - 1 - R, -beta, -beta + 1, ply + 1, false, false)
                 unmakeNull()
@@ -5037,25 +5134,53 @@ local function search(depth, alpha, beta, ply, pvNode, nullOK)
                 end
             end
         end
+    else
+        evSt[ply] = -INF
+    end
+
+    -- internal iterative deepening: a PV node with no stored move first searches shallower to find one
+    if pvNode and ttMove == 0 and depth >= 4 then
+        search(depth - 2, alpha, beta, ply, true, false)
+        if stop then return 0 end
+        pvLen[ply] = ply
+        if ttK[idx] == h2 then ttMove = ttM[idx] end
     end
 
     local mv, sc = MV[ply], SC[ply]
     local n = gen(ply, false)
     local k1, k2 = kil1[ply], kil2[ply]
+    local prev = (ply > 0) and curM[ply - 1] or 0
+    local cm = 0
+    if prev ~= 0 then cm = counter[(prev % 128) * 128 + (prev // 128) % 128] or 0 end
     for i = 1, n do
         local m = mv[i]
         if m == ttMove then
             sc[i] = 2000000
-        elseif sc[i] == 0 then
-            if m == k1 then sc[i] = 90000
-            elseif m == k2 then sc[i] = 80000
-            else sc[i] = hist[(m % 128) * 128 + (m // 128) % 128] or 0 end
+        else
+            local s0 = sc[i]
+            if s0 == 0 then
+                if m == k1 then sc[i] = 90000
+                elseif m == k2 then sc[i] = 80000
+                elseif m == cm then sc[i] = 70001
+                else sc[i] = hist[(m % 128) * 128 + (m // 128) % 128] or 0 end
+            elseif s0 >= 100000 and s0 < 110000 and m < 131072 then
+                local from = m % 128
+                local to = (m // 128) % 128
+                local victim = bd[to]
+                if victim ~= 0 and TVAL[PTYPE[bd[from]]] > TVAL[PTYPE[victim]] then
+                    local sv = see(m)
+                    if sv < 0 then sc[i] = -200000 + sv end
+                end
+            end
         end
     end
 
     local bestScore, bestMove, moveCount = -INF, 0, 0
     local origAlpha = alpha
     local flag = 3
+    local ql = QL[ply]
+    local qn = 0
+    local lmpLimit = improving and (4 + depth * depth) or (2 + depth * depth // 2)
     for i = 1, n do
         local m = pickBest(mv, sc, i, n)
         local from = m % 128
@@ -5063,17 +5188,21 @@ local function search(depth, alpha, beta, ply, pvNode, nullOK)
         local pr = (m // 16384) % 8
         local fl = m // 131072
         local quiet = (bd[to] == 0 and fl ~= 1 and pr == 0)
+        local hs = quiet and (hist[from * 128 + to] or 0) or 0
+        curM[ply] = m
         make(m)
         if not attacked(kingSq[1 - side], side) then
             moveCount = moveCount + 1
             local givesCheck = attacked(kingSq[side], 1 - side)
             local prune = false
-            if not pvNode and not inCheck and not givesCheck and quiet and moveCount > 1 and depth <= 2 and ev + 130 * depth <= alpha then
-                prune = true
+            if not pvNode and not inCheck and not givesCheck and quiet and moveCount > 1 then
+                if depth <= 2 and ev + 130 * depth <= alpha then prune = true end
+                if depth <= 4 and moveCount > lmpLimit and bestScore > -MATE_T then prune = true end
             end
             if prune then
                 unmake()
             else
+                if quiet then qn = qn + 1; ql[qn] = m end
                 local score
                 local newDepth = depth - 1
                 if moveCount == 1 then
@@ -5081,7 +5210,11 @@ local function search(depth, alpha, beta, ply, pvNode, nullOK)
                 else
                     local red = 0
                     if depth >= 3 and moveCount > 3 and quiet and not inCheck and not givesCheck then
-                        red = (moveCount > 8) and 2 or 1
+                        red = LMRT[depth > 64 and 64 or depth][moveCount > 64 and 64 or moveCount]
+                        if pvNode then red = red - 1 end
+                        if not improving then red = red + 1 end
+                        if hs > 6000 then red = red - 1 end
+                        if m == k1 or m == k2 or m == cm then red = red - 1 end
                         if newDepth - red < 1 then red = newDepth - 1 end
                         if red < 0 then red = 0 end
                     end
@@ -5109,10 +5242,19 @@ local function search(depth, alpha, beta, ply, pvNode, nullOK)
                         if alpha >= beta then
                             if quiet then
                                 if kil1[ply] ~= m then kil2[ply] = kil1[ply]; kil1[ply] = m end
+                                if prev ~= 0 then counter[(prev % 128) * 128 + (prev // 128) % 128] = m end
+                                local bonus = depth * depth
                                 local hk = from * 128 + to
-                                local hv = (hist[hk] or 0) + depth * depth
+                                local hv = (hist[hk] or 0) + bonus
                                 if hv > 70000 then hv = 70000 end
                                 hist[hk] = hv
+                                for j = 1, qn - 1 do
+                                    local qm = ql[j]
+                                    local qk = (qm % 128) * 128 + (qm // 128) % 128
+                                    local qv = (hist[qk] or 0) - bonus // 2
+                                    if qv < 0 then qv = 0 end
+                                    hist[qk] = qv
+                                end
                             end
                             flag = 2
                             break
@@ -5176,8 +5318,31 @@ function Chess.Search(state, maxDepth, timeSeconds, yieldFn, yieldEvery, history
     for k, v in pairs(hist) do hist[k] = v // 2 end
 
     local bestMove, bestScore, completed, bestPV = legal[1], 0, 0, { legal[1] }
+    counter = {}
+    local prevScore = 0
     for depth = 1, (maxDepth or 6) do
-        local score = search(depth, -INF, INF, 0, true, false)
+        local score
+        if depth >= 5 and math.abs(prevScore) < MATE_T then
+            local delta = 30
+            local lo, hi = prevScore - delta, prevScore + delta
+            while true do
+                score = search(depth, lo, hi, 0, true, false)
+                if stop then break end
+                if score <= lo then
+                    lo = lo - delta; delta = delta * 2
+                    if score <= -MATE_T then lo = -INF end
+                elseif score >= hi then
+                    hi = hi + delta; delta = delta * 2
+                    if score >= MATE_T then hi = INF end
+                else
+                    break
+                end
+                if delta > 500 then lo, hi = -INF, INF end
+            end
+        else
+            score = search(depth, -INF, INF, 0, true, false)
+        end
+        prevScore = score
         if stop and depth > 1 then break end
         if pvLen[0] > 0 and PV[0][0] then
             local list = {}
@@ -7480,8 +7645,13 @@ Config.Chess = {
     AutoCopyMove = false,
     GenericTurn = "mine", -- side to move for a board read off the screen (no move list to tell): "mine" = the side at the bottom of the screen, or "w" / "b"
     AutoSync = true,   -- on by default: once a game adapter is detected, the board follows that game's moves on its own
-    ESPQuickTime = 0.35, ESPDepth = 40, ESPTimeBudget = 2.5, -- Best Play ESP: a first answer after ESPQuickTime seconds of search, then a deeper one up to ESPTimeBudget; -- Best Play ESP search: up to depth 40, stops after 2.5 seconds of search time (time spent waiting between frames is not counted)
+    ESPQuickTime = 0.35, ESPDepth = 40, ESPTimeBudget = 6, -- Best Play ESP: a first answer after ESPQuickTime seconds of search, then a deeper one up to ESPTimeBudget; -- Best Play ESP search: up to depth 40, stops after 6 seconds of search time (time spent waiting between frames is not counted)
     BestPlayESP = false,
+    -- Online Stockfish for the Best Play ESP: the position (FEN only) is sent to lichess' cloud-eval database (deep Stockfish analyses of known positions, GET), then to chessdb.cn (Stockfish-built
+    -- database that also suggests a move for unknown positions, GET), then to chess-api.com (Stockfish 17, POST; depth up to 18 and 100 ms are that service's free limits). Any failure falls back to the built-in search. Both are third-party services:
+    -- they can change, rate-limit or go away, and the reply formats below were read from their documentation, not from a live call.
+    Online = { Enabled = true, SkipBook = true, LocalFallback = true, Lichess = true, ChessDb = true, StockfishApi = true, StockfishOnline = true, Depth2 = 15, Parallel = false, PerSource = 3, Depth = 18, Timeout = 6, PreferWait = 2.5, Cooldown = 20 },
+    -- LocalFallback = true: when no online source answers, the opening book / built-in search show a move (the Engine row says so and lists why) and the hub keeps retrying Stockfish in the background. false: show nothing instead.
     Adapters = {
         -- CAPTURED from a live RoChess game (2026-12-05): PlayerGui.ChessUI.Root.RightCard.Moves.MoveList
         -- holds Frame children named Row1, Row2, ... each with Num ("N."), Ply(2N-1) and Ply(2N)
@@ -12653,9 +12823,9 @@ local chessPage = createPage("Chess")
     -- moves ahead" is book depth plus search depth, never a line we only pretend to have looked at
     -- the game's earlier positions and move list (kept up to date by the sync loop below), so the search sees real repetitions and the page can show the moves played
     local gameHistory, playedSAN, playedFromStart = {}, {}, false
-    local function bestLineFromHere(timeBudget)
+    local function bestLineFromHere(timeBudget, skipBook)
         local pv = {}
-        local bookMoves = bookLine(chessState, 6)
+        local bookMoves = skipBook and {} or bookLine(chessState, 6)
         if #bookMoves > 0 then
             -- the position is in opening theory: answer at once, no search
             return bookMoves, true
@@ -12802,8 +12972,311 @@ local chessPage = createPage("Chess")
         return state, nil, turn
     end
 
+    -- ===== Online Stockfish =====
+    -- Everything lives in the table ON so this page adds no locals (the page is close to Luau's 200-local limit).
+    -- Sources, tried in this order: lichess cloud-eval (deep analyses of known positions), chessdb.cn (huge Stockfish-built database; suggests a Stockfish move even for unknown positions),
+    -- chess-api.com (Stockfish 17 run live). Each source returns (uciList, description) on success, or (nil, reason, soft) where soft = "no data for this position", which is not a failure.
+    local ON = { cache = {}, cacheN = 0, lastPrinted = nil, epoch = 0 }
+    local HttpServiceChess = game:GetService("HttpService")
+    ON.state = { lichess = { off = 0, fails = 0 }, chessdb = { off = 0, fails = 0 }, api = { off = 0, fails = 0 }, sfo = { off = 0, fails = 0 } }
+    function ON.request(opts)
+        local req = request or http_request or (syn and syn.request) or (http and http.request)
+        if not req then return nil, "this executor has no request function" end
+        local ok, res = pcall(req, opts)
+        if not ok then return nil, tostring(res) end
+        if type(res) ~= "table" then return nil, "empty reply" end
+        return res
+    end
+    -- runs fn on its own thread and gives up after `secs`, so a hung request can never keep the ESP busy
+    function ON.withTimeout(fn, secs)
+        local done, v1, v2, v3 = false, nil, nil, nil
+        task.spawn(function()
+            local ok, a, b, c = pcall(fn)
+            if ok then v1, v2, v3 = a, b, c else v1, v2, v3 = nil, tostring(a), false end
+            done = true
+        end)
+        local t0 = os.clock()
+        while not done and os.clock() - t0 < secs do task.wait(0.05) end
+        if not done then return nil, "timed out after " .. secs .. " s", false end
+        return v1, v2, v3
+    end
+    function ON.urlEncode(str)
+        return (tostring(str):gsub("[^%w%-_%.~]", function(c) return string.format("%%%02X", string.byte(c)) end))
+    end
+    -- turns a list of UCI moves into this engine's move tables by matching them against the legal moves, move by move; stops at the first one that is not legal
+    function ON.uciToMoves(state, ucis)
+        local st = Chess._internal.cloneState(state)
+        local out = {}
+        for _, u in ipairs(ucis) do
+            u = tostring(u):lower()
+            local found
+            for _, lm in ipairs(Chess.LegalMoves(st)) do
+                if Chess.MoveToUCI(lm) == u then found = lm break end
+            end
+            if not found then break end
+            out[#out + 1] = found
+            Chess.ApplyMove(st, found)
+        end
+        return out
+    end
+    function ON.statusOf(res) return res.StatusCode or res.status_code or res.Status or 0 end
+    function ON.httpFail(res)
+        local body = (type(res.Body) == "string" and #res.Body > 0) and (" " .. res.Body:sub(1, 80)) or ""
+        return "HTTP " .. tostring(ON.statusOf(res)) .. body
+    end
+    -- lichess cloud-eval: GET /api/cloud-eval?fen=...&multiPv=1 -> {"depth":N,"pvs":[{"moves":"e2e4 e7e5 ...","cp":N}]}; 404 = position not in the database; 429 = wait a minute
+    function ON.lichess(fen)
+        local res, why = ON.request({ Url = "https://lichess.org/api/cloud-eval?multiPv=1&fen=" .. ON.urlEncode(fen), Method = "GET", Headers = { Accept = "application/json" } })
+        if not res then return nil, why, false end
+        local code = ON.statusOf(res)
+        if code == 404 then return nil, "not in the cloud database", true end
+        if code == 429 then ON.state.lichess.off = os.clock() + 60; return nil, "rate limit (paused 60 s)", true end
+        if code ~= 200 then return nil, ON.httpFail(res), false end
+        local okJ, data = pcall(function() return HttpServiceChess:JSONDecode(res.Body) end)
+        if not okJ or type(data) ~= "table" then return nil, "reply was not JSON: " .. tostring(res.Body):sub(1, 80), false end
+        local first = data.pvs and data.pvs[1]
+        if not (first and type(first.moves) == "string") then return nil, "reply had no line", false end
+        local ucis = {}
+        for u in first.moves:gmatch("%S+") do ucis[#ucis + 1] = u end
+        return ucis, string.format("lichess cloud, Stockfish depth %s", tostring(data.depth or "?"))
+    end
+    -- chessdb.cn: action=querypv -> "score:N,depth:D,pv:m1|m2|..." or "unknown"; action=querybest -> "move:e2e4" / "search:e2e4" / "egtb:e2e4" (| separated), "nobestmove", "invalid board".
+    -- When it has no stored data it still names a move that its Stockfish workers suggest ("search:").
+    function ON.chessdb(fen)
+        local boardArg = "&board=" .. ON.urlEncode(fen)
+        local function url(action) return "https://www.chessdb.cn/cdb.php?action=" .. action .. boardArg end
+        local res, why = ON.request({ Url = url("querypv"), Method = "GET" })
+        if not res then return nil, why, false end
+        if ON.statusOf(res) ~= 200 then return nil, ON.httpFail(res), false end
+        local body = tostring(res.Body or "")
+        local pvText = body:match("pv:([^,\r\n]+)")
+        if pvText then
+            local ucis = {}
+            for u in pvText:gmatch("[^|]+") do ucis[#ucis + 1] = u end
+            if #ucis > 0 then return ucis, string.format("chessdb.cn cloud database, depth %s", tostring(body:match("depth:(%d+)") or "?")) end
+        end
+        if body:find("invalid board", 1, true) then return nil, "it rejected the FEN", false end
+        res, why = ON.request({ Url = url("querybest"), Method = "GET" })
+        if not res then return nil, why, false end
+        if ON.statusOf(res) ~= 200 then return nil, ON.httpFail(res), false end
+        body = tostring(res.Body or "")
+        local kind, move = body:match("(%a+):([a-h][1-8][a-h][1-8][qrbn]?)")
+        if kind and move then return { move }, "chessdb.cn suggestion (" .. kind .. ")" end
+        if body:find("nobestmove", 1, true) then return nil, "no best move for this position", true end
+        return nil, "unexpected reply: " .. body:sub(1, 80), false
+    end
+    -- chess-api.com: POST /v1 {fen, depth, variants, maxThinkingTime} -> {type, move, continuationArr, depth, ...}; type "info" is a status or error
+    function ON.api(fen)
+        local cfg = Config.Chess.Online
+        local body = HttpServiceChess:JSONEncode({ fen = fen, depth = cfg.Depth, variants = 1, maxThinkingTime = 100 })
+        local res, why = ON.request({ Url = "https://chess-api.com/v1", Method = "POST", Headers = { ["Content-Type"] = "application/json" }, Body = body })
+        if not res then return nil, why, false end
+        if ON.statusOf(res) ~= 200 then return nil, ON.httpFail(res), false end
+        local okJ, data = pcall(function() return HttpServiceChess:JSONDecode(res.Body) end)
+        if not okJ or type(data) ~= "table" then return nil, "reply was not JSON: " .. tostring(res.Body):sub(1, 80), false end
+        local move = data.move or data.lan
+        if type(move) ~= "string" or #move < 4 then return nil, tostring(data.text or "no move in the reply"), false end
+        local ucis = { move }
+        if type(data.continuationArr) == "table" then
+            for i, u in ipairs(data.continuationArr) do
+                if not (i == 1 and u == move) then ucis[#ucis + 1] = u end
+            end
+        end
+        return ucis, string.format("Stockfish 17 via chess-api.com, depth %s", tostring(data.depth or "?"))
+    end
+    -- stockfish.online: GET /api/s/v2.php?fen=..&depth=.. (depth must be below 16) -> {"success":true,"bestmove":"bestmove e2e4 ponder e7e5","continuation":"e2e4 e7e5 ..."}
+    function ON.sfo(fen)
+        local res, why = ON.request({ Url = "https://stockfish.online/api/s/v2.php?depth=" .. tostring(Config.Chess.Online.Depth2 or 15) .. "&fen=" .. ON.urlEncode(fen), Method = "GET", Headers = { Accept = "application/json" } })
+        if not res then return nil, why, false end
+        if ON.statusOf(res) ~= 200 then return nil, ON.httpFail(res), false end
+        local okJ, data = pcall(function() return HttpServiceChess:JSONDecode(res.Body) end)
+        if not okJ or type(data) ~= "table" then return nil, "reply was not JSON: " .. tostring(res.Body):sub(1, 80), false end
+        if data.success == false then return nil, "error: " .. tostring(data.data or data.error or data.message or "success=false"), false end
+        local ucis = {}
+        if type(data.continuation) == "string" then
+            for u in data.continuation:gmatch("%S+") do ucis[#ucis + 1] = u end
+        end
+        if #ucis == 0 and type(data.bestmove) == "string" then
+            local mv = data.bestmove:match("bestmove%s+(%S+)") or data.bestmove:match("^(%S+)$")
+            if mv then ucis[1] = mv end
+        end
+        if #ucis == 0 then return nil, "no move in the reply: " .. tostring(res.Body):sub(1, 80), false end
+        return ucis, string.format("Stockfish via stockfish.online, depth %s", tostring(Config.Chess.Online.Depth2 or 15))
+    end
+    -- makes an info row's value wrap onto several lines and grow the row to fit (long texts used to run off the panel)
+    function ON.wrapRow(lbl)
+        local row = lbl.Parent
+        lbl.TextWrapped = true
+        lbl.TextYAlignment = Enum.TextYAlignment.Top
+        local function fit()
+            local lines = 0
+            for seg in (lbl.Text .. "\n"):gmatch("(.-)\n") do lines = lines + math.max(1, math.ceil(#seg / 30)) end
+            row.Size = UDim2.new(1, 0, 0, math.max(28, 15 * lines + 10))
+        end
+        lbl:GetPropertyChangedSignal("Text"):Connect(fit)
+        fit()
+    end
+    -- the best line for `state` from the online sources, or nil and the reason. Cached per position.
+    -- All enabled sources are asked at the same time (the old one-after-another order could take 3 x Timeout). Preference is lichess > chessdb.cn > chess-api: the first source in that
+    -- order that has answered wins and the rest are not waited for; a source that has not answered after PreferWait seconds is passed over if a lower one already has an answer.
+    function ON.line(state)
+        local cfg = Config.Chess.Online
+        if not cfg.Enabled then return nil, "off" end
+        local fen = Chess.ToFEN(state)
+        local hit = ON.cache[fen]
+        if hit then return hit.pv, hit.src .. ", cached" end
+        local sources = {
+            { key = "lichess", name = "lichess", fn = ON.lichess, on = cfg.Lichess },
+            { key = "chessdb", name = "chessdb.cn", fn = ON.chessdb, on = cfg.ChessDb },
+            { key = "sfo", name = "stockfish.online", fn = ON.sfo, on = cfg.StockfishOnline },
+            { key = "api", name = "chess-api", fn = ON.api, on = cfg.StockfishApi },
+        }
+        if not cfg.Parallel then
+            -- one request in flight at a time: some executors stall the whole client while an HTTP request is pending, and four at once froze the game long enough to lose on time
+            local whyS, myEpochS = {}, ON.epoch
+            for _, src in ipairs(sources) do
+                if src.on then
+                    local st = ON.state[src.key]
+                    if os.clock() < st.off then
+                        whyS[#whyS + 1] = string.format("%s: paused %d s more after: %s", src.name, math.ceil(st.off - os.clock()), tostring(st.last or "?"))
+                    else
+                        local res
+                        task.spawn(function()
+                            local ok, a, b, c = pcall(src.fn, fen)
+                            if ok then res = { ucis = a, info = b, soft = c } else res = { info = tostring(a), soft = false } end
+                        end)
+                        local t0 = os.clock()
+                        while not res and os.clock() - t0 < (cfg.PerSource or 3) do
+                            if ON.epoch ~= myEpochS then return nil, "superseded by a newer position" end
+                            task.wait(0.05)
+                        end
+                        if not res then
+                            whyS[#whyS + 1] = src.name .. ": no answer after " .. (cfg.PerSource or 3) .. " s"
+                            st.last = "no answer in time"
+                            st.fails = st.fails + 1
+                        else
+                            local moves = res.ucis and #res.ucis > 0 and ON.uciToMoves(state, res.ucis) or nil
+                            if moves and #moves > 0 then
+                                st.fails, st.soft = 0, 0
+                                if ON.cacheN >= 300 then ON.cache, ON.cacheN = {}, 0 end
+                                ON.cache[fen] = { pv = moves, src = res.info }
+                                ON.cacheN = ON.cacheN + 1
+                                return moves, res.info
+                            elseif res.ucis and #res.ucis > 0 then
+                                whyS[#whyS + 1] = src.name .. ": the move " .. tostring(res.ucis[1]) .. " was not legal here"
+                            else
+                                whyS[#whyS + 1] = src.name .. ": " .. tostring(res.info)
+                                if res.soft then
+                                    st.soft = (st.soft or 0) + 1
+                                    if st.soft >= 4 then
+                                        st.soft, st.off = 0, os.clock() + 45
+                                        whyS[#whyS] = whyS[#whyS] .. " (skipped for 45 s)"
+                                    end
+                                else
+                                    st.last = tostring(res.info)
+                                    st.fails = st.fails + 1
+                                end
+                            end
+                        end
+                        if st.fails >= 3 then
+                            st.fails, st.off = 0, os.clock() + cfg.Cooldown
+                            whyS[#whyS] = whyS[#whyS] .. " (paused " .. cfg.Cooldown .. " s)"
+                        end
+                    end
+                end
+            end
+            if #whyS == 0 then whyS[1] = "no online source is switched on" end
+            local textS = table.concat(whyS, "\n")
+            if textS ~= ON.lastPrinted then
+                ON.lastPrinted = textS
+                print("[EggzyChess] online engine unavailable:\n" .. textS)
+            end
+            return nil, textS
+        end
+        local why, active, results = {}, {}, {}
+        local now0 = os.clock()
+        for _, src in ipairs(sources) do
+            if src.on then
+                local st = ON.state[src.key]
+                if now0 < st.off then
+                    why[#why + 1] = string.format("%s: paused %d s more after: %s", src.name, math.ceil(st.off - now0), tostring(st.last or "?"))
+                else
+                    active[#active + 1] = src
+                    task.spawn(function()
+                        local ok, a, b, c = pcall(src.fn, fen)
+                        if ok then results[src.key] = { ucis = a, info = b, soft = c } else results[src.key] = { info = tostring(a), soft = false } end
+                    end)
+                end
+            end
+        end
+        local function answerOf(src)
+            local r = results[src.key]
+            if not (r and r.ucis and #r.ucis > 0) then return nil end
+            local moves = ON.uciToMoves(state, r.ucis)
+            if #moves > 0 then return moves, r.info end
+            return nil
+        end
+        local t0 = os.clock()
+        local myEpoch = ON.epoch
+        local winner, winMoves, winInfo
+        while true do
+            if ON.epoch ~= myEpoch then return nil, "superseded by a newer position" end -- the game moved on: stop waiting for an answer nobody needs
+            local elapsed = os.clock() - t0
+            local allDone = true
+            for _, src in ipairs(active) do
+                local r = results[src.key]
+                if r then
+                    local moves, info = answerOf(src)
+                    if moves then winner, winMoves, winInfo = src, moves, info break end
+                elseif elapsed < cfg.PreferWait then
+                    allDone = false
+                    break -- a higher-priority source is still pending: keep waiting for it
+                else
+                    allDone = false -- passed over for now; a lower source may still answer
+                end
+            end
+            if winner or allDone or elapsed >= cfg.Timeout then break end
+            task.wait(0.05)
+        end
+        if winner then
+            ON.state[winner.key].fails = 0
+            if ON.cacheN >= 300 then ON.cache, ON.cacheN = {}, 0 end
+            ON.cache[fen] = { pv = winMoves, src = winInfo }
+            ON.cacheN = ON.cacheN + 1
+            return winMoves, winInfo
+        end
+        for _, src in ipairs(active) do
+            local r = results[src.key]
+            local st = ON.state[src.key]
+            if not r then
+                why[#why + 1] = src.name .. ": no answer after " .. cfg.Timeout .. " s"
+                st.last = "no answer in time"
+                st.fails = st.fails + 1
+            elseif r.ucis and #r.ucis > 0 then
+                why[#why + 1] = src.name .. ": the move " .. tostring(r.ucis[1]) .. " was not legal here"
+            else
+                why[#why + 1] = src.name .. ": " .. tostring(r.info)
+                if not r.soft then st.last = tostring(r.info); st.fails = st.fails + 1 end
+            end
+            if st.fails >= 3 then
+                st.fails = 0
+                st.off = os.clock() + cfg.Cooldown
+                why[#why] = why[#why] .. " (paused " .. cfg.Cooldown .. " s)"
+            end
+        end
+        if #why == 0 then why[1] = "no online source is switched on" end
+        local text = table.concat(why, "\n")
+        if text ~= ON.lastPrinted then
+            ON.lastPrinted = text
+            print("[EggzyChess] online engine unavailable:\n" .. text)
+        end
+        return nil, text
+    end
+
     local lineRow
     local overlayRow
+    local engineRow
+    local fenRow
     local espBusy = false
     local function drawPlan(pv, fromBook)
         local move = pv[1]
@@ -12843,23 +13316,85 @@ local chessPage = createPage("Chess")
     end
     -- Two stages so the outline appears fast: a short search (Config.Chess.ESPQuickTime) is drawn at once, then a deeper one (ESPTimeBudget) replaces it when it finishes.
     -- A position change cancels the search in flight (Chess.CancelSearch) and the finished answer is dropped if the game moved on while it ran.
+    local espRun, espStarted = 0, 0
     local function updateBestPlayESP()
-        if not Config.Chess.BestPlayESP or espBusy then return end
+        if not Config.Chess.BestPlayESP then return end
+        if espBusy and os.clock() - espStarted < 40 then return end -- a run that never finished for 40 s is treated as dead so it cannot block the ESP for good
         espBusy = true
+        espRun = espRun + 1
+        local myRun = espRun
+        espStarted = os.clock()
         local fenAtStart = Chess.ToFEN(chessState)
+        if fenRow then fenRow.Text = fenAtStart end
+        local function stale() return Chess.ToFEN(chessState) ~= fenAtStart or espRun ~= myRun end
+        local function setEngine(t) if engineRow then engineRow.Text = t end end
         task.spawn(function()
             local okRun, errRun = pcall(function()
+                local on = Config.Chess.Online
+                if on.Enabled then
+                    -- Stockfish first: no weak quick answer and no book while it is being asked
+                    clearHighlights()
+                    clearOverlay()
+                    if lineRow then lineRow.Text = "-" end
+                    setEngine("asking Stockfish...")
+                    local tAsk = os.clock()
+                    local opv, osrc = ON.line(chessState)
+                    if stale() then return end
+                    if opv then
+                        drawPlan(opv, false)
+                        setEngine(string.format("%s (%.1f s)", osrc, os.clock() - tAsk))
+                        return
+                    end
+                    if not on.LocalFallback then
+                        setEngine("Stockfish unavailable, retrying:\n" .. tostring(osrc))
+                        task.delay(5, function()
+                            if Config.Chess.BestPlayESP and not espBusy and not stale() then updateBestPlayESP() end
+                        end)
+                        return
+                    end
+                    -- fallback: a move now (book, then built-in search), labelled as weaker, while Stockfish keeps being retried in the background
+                    setEngine("WEAKER built-in engine (Stockfish unavailable):\n" .. tostring(osrc))
+                    local pv, fromBook = bestLineFromHere(Config.Chess.ESPQuickTime, false)
+                    if stale() then return end
+                    drawPlan(pv, fromBook)
+                    if not fromBook and #pv > 0 then
+                        local pv2 = bestLineFromHere(Config.Chess.ESPTimeBudget, false)
+                        if stale() then return end
+                        if #pv2 > 0 then drawPlan(pv2, false) end
+                    end
+                    espBusy = false -- the next move may start while the background retries below run
+                    for attempt = 1, 8 do
+                        local t0 = os.clock()
+                        while os.clock() - t0 < 6 do
+                            task.wait(0.25)
+                            if stale() or not Config.Chess.BestPlayESP then return end
+                        end
+                        local ropv, rsrc = ON.line(chessState)
+                        if stale() then return end
+                        if ropv then
+                            drawPlan(ropv, false)
+                            setEngine(string.format("%s (answered on retry %d)", rsrc, attempt))
+                            return
+                        end
+                    end
+                    return
+                end
+                -- Online Stockfish switched off: book, then the built-in search
                 local pv, fromBook = bestLineFromHere(Config.Chess.ESPQuickTime)
-                if Chess.ToFEN(chessState) ~= fenAtStart then return end
+                if stale() then return end
                 drawPlan(pv, fromBook)
+                setEngine(fromBook and "opening book" or "built-in search")
                 if not fromBook and #pv > 0 then
                     local pv2 = bestLineFromHere(Config.Chess.ESPTimeBudget)
-                    if Chess.ToFEN(chessState) ~= fenAtStart then return end
+                    if stale() then return end
                     if #pv2 > 0 then drawPlan(pv2, false) end
                 end
             end)
-            espBusy = false
-            if not okRun then warn("[EggzyChess] best play failed: " .. tostring(errRun)) end
+            if espRun == myRun then espBusy = false end
+            if not okRun then
+                warn("[EggzyChess] best play failed: " .. tostring(errRun))
+                setEngine("error: " .. tostring(errRun):sub(1, 140))
+            end
             if Config.Chess.BestPlayESP and Chess.ToFEN(chessState) ~= fenAtStart then
                 updateBestPlayESP() -- the game moved on while this ran: answer for the position that is on the board now
             end
@@ -12887,7 +13422,42 @@ local chessPage = createPage("Chess")
         nil,
         "Outlines the piece to move and its destination square in yellow, on the hub's own board and -- for games with a captured board layout -- directly on the real in-game board too. Opens with known opening theory where the position is in book, then a multi-move search line beyond that.")
 
+    createToggle(body, "Online Stockfish", 4,
+        function() return Config.Chess.Online.Enabled end,
+        function(v)
+            Config.Chess.Online.Enabled = v
+            if Config.Chess.BestPlayESP then updateBestPlayESP() end
+        end,
+        nil,
+        "Best Play ESP asks Stockfish online first (lichess cloud database, then chessdb.cn, then chess-api.com at depth 18) and uses the opening book or the built-in search only when none answers. While this is on the opening book is not used first, so Stockfish chooses from move 1. The position (FEN) is sent to those services. Off = built-in search only.")
     lineRow = createInfoRow(body, "Predicted line", "-", 5)
+    engineRow = createInfoRow(body, "Engine", "-", 9)
+    ON.wrapRow(engineRow)
+    fenRow = createInfoRow(body, "Position sent (FEN)", "-", 12)
+    ON.wrapRow(fenRow)
+    createToggle(body, "Allow built-in engine fallback", 10,
+        function() return Config.Chess.Online.LocalFallback end,
+        function(v)
+            Config.Chess.Online.LocalFallback = v
+            if Config.Chess.BestPlayESP then updateBestPlayESP() end
+        end,
+        nil,
+        "On (default): when no online source answers, the ESP shows the opening book or built-in engine move (labelled WEAKER) and keeps retrying Stockfish in the background. Off: it shows nothing until Stockfish answers.")
+    -- acts as a button: the state always reads off, a click runs the test
+    createToggle(body, "Test Stockfish online now", 11,
+        function() return false end,
+        function()
+            task.spawn(function()
+                if engineRow then engineRow.Text = "testing the online sources..." end
+                ON.cache, ON.cacheN = {}, 0
+                for _, st in pairs(ON.state) do st.off, st.fails = 0, 0 end
+                local okT, pv, info = pcall(ON.line, Chess.NewGame())
+                if not okT then info = tostring(pv); pv = nil end
+                if engineRow then engineRow.Text = pv and ("TEST OK: " .. tostring(info)) or ("TEST FAILED: " .. tostring(info)) end
+            end)
+        end,
+        nil,
+        "Asks the online sources for the best move in the starting position and shows the result (or every source's error) on the Engine row. Needs no game.")
     overlayRow = createInfoRow(body, "Real board overlay", "-", 6)
     local adapterLine = createInfoRow(body, "Game adapter", "none captured (manual board)", 7)
 
@@ -12949,6 +13519,7 @@ local chessPage = createPage("Chess")
             lastPlies = #san
             lastFenSynced = fen
             Chess.CancelSearch()
+            ON.epoch = ON.epoch + 1
             chessState = result
             gameHistory, playedSAN, playedFromStart = hist, san, fromStart
             historyRow.Text = movesText()
