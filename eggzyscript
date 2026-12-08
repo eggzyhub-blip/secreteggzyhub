@@ -106,7 +106,7 @@ local Config = {
     BuildNote = "v1.7.350-anticheat-evasion",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 403 },
+    Version = { Tweaks = 405 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -7650,7 +7650,7 @@ Config.Chess = {
     -- Online Stockfish for the Best Play ESP: the position (FEN only) is sent to lichess' cloud-eval database (deep Stockfish analyses of known positions, GET), then to chessdb.cn (Stockfish-built
     -- database that also suggests a move for unknown positions, GET), then to chess-api.com (Stockfish 17, POST; depth up to 18 and 100 ms are that service's free limits). Any failure falls back to the built-in search. Both are third-party services:
     -- they can change, rate-limit or go away, and the reply formats below were read from their documentation, not from a live call.
-    Online = { Enabled = true, SkipBook = true, LocalFallback = true, Lichess = true, ChessDb = true, StockfishApi = true, StockfishOnline = true, Depth2 = 15, Parallel = false, PerSource = 3, Depth = 18, Timeout = 6, PreferWait = 2.5, Cooldown = 20 },
+    Online = { Enabled = true, SkipBook = true, LocalFallback = true, Lichess = true, ChessDb = true, StockfishApi = true, StockfishOnline = true, LocalStockfish = true, LocalPort = 8765, LocalMoveTime = 1500, Depth2 = 12, Parallel = false, PerSource = 3, EngineWait = 9, Depth = 12, Timeout = 6, PreferWait = 2.5, Cooldown = 20 },
     -- LocalFallback = true: when no online source answers, the opening book / built-in search show a move (the Engine row says so and lists why) and the hub keeps retrying Stockfish in the background. false: show nothing instead.
     Adapters = {
         -- CAPTURED from a live RoChess game (2026-12-05): PlayerGui.ChessUI.Root.RightCard.Moves.MoveList
@@ -12978,7 +12978,7 @@ local chessPage = createPage("Chess")
     -- chess-api.com (Stockfish 17 run live). Each source returns (uciList, description) on success, or (nil, reason, soft) where soft = "no data for this position", which is not a failure.
     local ON = { cache = {}, cacheN = 0, lastPrinted = nil, epoch = 0 }
     local HttpServiceChess = game:GetService("HttpService")
-    ON.state = { lichess = { off = 0, fails = 0 }, chessdb = { off = 0, fails = 0 }, api = { off = 0, fails = 0 }, sfo = { off = 0, fails = 0 } }
+    ON.state = { lichess = { off = 0, fails = 0 }, chessdb = { off = 0, fails = 0 }, api = { off = 0, fails = 0 }, sfo = { off = 0, fails = 0 }, ["local"] = { off = 0, fails = 0 } }
     function ON.request(opts)
         local req = request or http_request or (syn and syn.request) or (http and http.request)
         if not req then return nil, "this executor has no request function" end
@@ -13103,6 +13103,20 @@ local chessPage = createPage("Chess")
         if #ucis == 0 then return nil, "no move in the reply: " .. tostring(res.Body):sub(1, 80), false end
         return ucis, string.format("Stockfish via stockfish.online, depth %s", tostring(Config.Chess.Online.Depth2 or 15))
     end
+    -- local Stockfish: stockfish_bridge.py runs the real engine on this PC (GET /bestmove?fen=..&movetime=ms -> {"success":true,"bestmove":"e2e4","continuation":"e2e4 e7e5 ...","depth":24,"cp":31})
+    function ON.localsf(fen)
+        local cfg = Config.Chess.Online
+        local res, why = ON.request({ Url = string.format("http://127.0.0.1:%d/bestmove?movetime=%d&fen=%s", cfg.LocalPort or 8765, cfg.LocalMoveTime or 1500, ON.urlEncode(fen)), Method = "GET" })
+        if not res then return nil, why, false end
+        if ON.statusOf(res) ~= 200 then return nil, ON.httpFail(res), false end
+        local okJ, data = pcall(function() return HttpServiceChess:JSONDecode(res.Body) end)
+        if not okJ or type(data) ~= "table" then return nil, "reply was not JSON", false end
+        if not data.success then return nil, tostring(data.error or "failed"), false end
+        local ucis = {}
+        for u in tostring(data.continuation or data.bestmove or ""):gmatch("%S+") do ucis[#ucis + 1] = u end
+        if #ucis == 0 then return nil, "no move in the reply", false end
+        return ucis, string.format("local Stockfish, depth %s, %s cp", tostring(data.depth or "?"), tostring(data.cp or "?"))
+    end
     -- makes an info row's value wrap onto several lines and grow the row to fit (long texts used to run off the panel)
     function ON.wrapRow(lbl)
         local row = lbl.Parent
@@ -13126,10 +13140,11 @@ local chessPage = createPage("Chess")
         local hit = ON.cache[fen]
         if hit then return hit.pv, hit.src .. ", cached" end
         local sources = {
+            { key = "local", name = "local Stockfish", fn = ON.localsf, on = cfg.LocalStockfish, wait = (cfg.LocalMoveTime or 1500) / 1000 + 3 },
             { key = "lichess", name = "lichess", fn = ON.lichess, on = cfg.Lichess },
             { key = "chessdb", name = "chessdb.cn", fn = ON.chessdb, on = cfg.ChessDb },
-            { key = "sfo", name = "stockfish.online", fn = ON.sfo, on = cfg.StockfishOnline },
-            { key = "api", name = "chess-api", fn = ON.api, on = cfg.StockfishApi },
+            { key = "sfo", name = "stockfish.online", fn = ON.sfo, on = cfg.StockfishOnline, wait = cfg.EngineWait or 9 },
+            { key = "api", name = "chess-api", fn = ON.api, on = cfg.StockfishApi, wait = cfg.EngineWait or 9 },
         }
         if not cfg.Parallel then
             -- one request in flight at a time: some executors stall the whole client while an HTTP request is pending, and four at once froze the game long enough to lose on time
@@ -13146,12 +13161,13 @@ local chessPage = createPage("Chess")
                             if ok then res = { ucis = a, info = b, soft = c } else res = { info = tostring(a), soft = false } end
                         end)
                         local t0 = os.clock()
-                        while not res and os.clock() - t0 < (cfg.PerSource or 3) do
+                        local waitS = src.wait or cfg.PerSource or 3
+                        while not res and os.clock() - t0 < waitS do
                             if ON.epoch ~= myEpochS then return nil, "superseded by a newer position" end
                             task.wait(0.05)
                         end
                         if not res then
-                            whyS[#whyS + 1] = src.name .. ": no answer after " .. (cfg.PerSource or 3) .. " s"
+                            whyS[#whyS + 1] = src.name .. ": no answer after " .. waitS .. " s"
                             st.last = "no answer in time"
                             st.fails = st.fails + 1
                         else
