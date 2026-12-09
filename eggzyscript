@@ -112,7 +112,7 @@ local Config = {
     BuildNote = "v1.7.350-anticheat-evasion",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 416 },
+    Version = { Tweaks = 418 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -7870,6 +7870,7 @@ Config.Games = {
         placeIds = { 5664805984, 4616652839, 5431071837, 4601350214 }, -- PlaceIds seen in EggzyHub_log.txt while the hub ran in Shindo Life
         gameIds = {},  -- UNSET: not captured yet
         names = {},
+        nameContains = "shindo", -- ASSUMPTION: every Shindo Life place (menu, open world, maps) has "shindo" in its Roblox place name; not checked, the open world's real name was not captured
         -- Fallback for Shindo places not listed above (maps other than the menu): LocalPlayer holds the remotes/folders seen in your captures (startevent in WrenchSpy, statz in the training logs).
         playerChildren = { "startevent", "statz" },
     },
@@ -7888,6 +7889,13 @@ Config.Games = {
         -- Fingerprint for a place that is not named Blade Ball (your own game): Workspace.Balls exists. Any other game with a Workspace.Balls folder would also match;
         -- getgenv().EggzyGame = "blade" forces it, any other key forces that game instead.
         workspaceChildren = { "Balls" },
+        playerChildren = {},
+    },
+    {
+        key = "apl", name = "Anime Pixel Legends",
+        placeIds = {}, -- UNSET: only the GameId is known (from the pasted script); add the PlaceId here if you want to skip the id lookup
+        gameIds = { 10774764208 }, -- FROM the pasted Anime Pixel Legends script (it exits unless game.GameId is this)
+        names = {},
         playerChildren = {},
     },
     {
@@ -8017,7 +8025,7 @@ do
                     end
                 end
                 if not g then task.wait(0.1) end
-            until g or os.clock() - t1 > 1
+            until g or os.clock() - t1 > 6 -- startevent / statz can reach LocalPlayer several seconds after the join (the open world was missed with 1 s)
         end
         if g then
             Config.Game = g.key
@@ -8026,6 +8034,11 @@ do
                 print(string.format("[EggzyHub] this place is not in Config.Games[%s].placeIds, add PlaceId %s to skip the fingerprint wait", g.key, tostring(placeId)))
             end
         else
+            task.delay(3, function()
+                pcall(function()
+                    game:GetService("StarterGui"):SetCore("SendNotification", { Title = "Eggzy", Text = "game not recognized. PlaceId " .. tostring(placeId) .. ", GameId " .. tostring(gameId) .. ", name: " .. tostring(placeName), Duration = 15 })
+                end)
+            end)
             print(string.format("[EggzyHub] game: unknown (PlaceId %s, GameId %s, place name %s): no entry in Config.Games, generic + Universal pages shown", tostring(placeId), tostring(gameId), tostring(placeName)))
         end
     end
@@ -9323,6 +9336,10 @@ end
 -- UNVERIFIED on your executor: that it has writefile + getcustomasset (or getsynasset); without them every button falls back to its glyph.
 local NavIconFolder = "EggzyHub_icons"
 local NavIconData = {
+    -- Anime Pixel Legends (Tweaks 418): original play-button, wizard-with-staff and dragon pictograms, drawn to match the set.
+    Play = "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",
+    Summon = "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",
+    Pets = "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",
     -- Blade (Tweaks 378): original sword pictogram (diagonal blade, crossguard, grip, pommel), drawn to match the set, not traced from any image.
     Blade = "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAAFJElEQVR42u2dS4hcRRSG/+ruIaJOXkbERdyJYDbjwidoElwobmJWCgZEkgy4cy2GBBSXKi7CmIC4cCFExKUPVAxRMZMsXUqIEPCViYuoZKb7fi5yrlYutzP9uD1D7P+Hy719X0N/p+pU9alTNZJlWZZlWZZlWZZlWZY1LUpGMLiAJKkV3IgtpZR6NsAaAO8HGmillAoboFngRRUqcLOkHZIekbRT0iZJCymlE+MYweAhAe2a81uBncBLwEfAeer1TNzfdg0YAX5KiRK4pDlJj0l6NI63Vh+R1At2PUkzkk6mlHa5FgwPvxX7jcDbwO81pbsHrADdOK5eAzgH3Bo1aahC3Zlm+CmlAtgi6RNJD8SlIrayPch7PammNkjSeUl/RY9oqBrQMnx9GvBXAmhLUjtzMb3MGP0M8FWAb9mvDO52tgCnw4Ws1LiVqqs5B/wan4vsfAHsHrURNvx6+F3gB+Bd4AVgB3AL8G12vTTCxWi8Naz/N/xr4ZfHi8AcMFN5/k7gz6wGdOP4y2h87X4agr8x+23QATYALWBvVvrzZ47E/R2THg/+WWAW2AYcyp7vxP6tyv32/w3D3xzbYpw7GjVgBmgDZyrg7f8nAP9snCt9/eF4x13A5QBfZI3wF/b/zcP/O/ange3AbXFcZL2k8vlX7f8nA7+8NltxPXkP6DIwl/9Nw28Wfn4tf8dy7N9z47v28Fcy97QtuqdufNcB/hb3fNYfvv2+4Ru+4Ru+4Ru+4Ru+4Rv+mElQhr9Opdrw17bkp4if7FotkGX4E3I7wLH40vv7xdINv/mMY1XglyHdg1UjGH7zJb8VeZPvZF8+T+v41wiG37wBSrezOyv5RU1uTWmEmYizf38dcGdipMrwh+xG7q/JKsuNMB/3fV1xU/lw4JkYo92e1RDDH6ImHFzFCM8D90YeZpENhBfASeD2eM/hSvaC4Q9ghM6ARtgDvJyB68b+8Xj+psjTOZplsxl+Q0YoajKUy/O/AQ9WatQr0WbMGn4zRqByXD23BNwfz2/Qf7NbFg2/WSPQJ0e/NEJZE+4w/PUxwiXgKeAbw2/WCMUARij6GMXwRzTCTOyfi75/j9VVVHI1b1j4nRt8jYty343vsijpiZTSJc/ZnZwLqmrZbmftGuF+jbLhTwj+9WpEee2zbJaK4TcEv6j5cZZ/LsMWH+dhb9NtDn4JeF9sdWGLXkySmPcslcnAP5g92y92RL+RNasB+DFAMzNgFNVGGGEsgEFADhHKthHK3khllvmBUeGPYIQD0x7zb1U+31czwZlRSu8ARlipDG+2pyoUEct/FcA9kp6UtFnSz5JOSNqra9fcQVcXRmpLmk8pHQc6KaVu3/hDSt245zggScd0dT2fVryvI2lJ0o+RDsM0LXpXDr6/CVyplPQL2bliXL9dUxOWawZsWtOYvbyQQb4SGQt1c2x74zaamRHK9uWPDH5HU9jL2V1JvKqL2VwAPozrB8aFlRlhPss3na4eUGaA9wP0cpbD8xrwSyVePw883FQjmbuaqez5ZO7nVMXNPBTnD2U5PAXwurJB9aYKwY0Kv9Pg4MhS9GrKnseLwCZJT2d/K0m6GLB6TX2JcRbP/j+FGfbVpBRW+/td4G6HjieTAb0B+C4zwpXYL2f+/w2vMDLBOQCx2PWpPgMoC5m/9iIXTS/eXS6CHdHLZyXt0dXl3X+S9EFK6fN8oWxrwrNhhrnmGtC8Edr5v/iY+p6KZVmWZVmWZVmWZVmWZVmWZVlTrX8ABfZOGqMET8cAAAAASUVORK5CYII=",
     Home = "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",
@@ -9451,7 +9468,7 @@ local function createNavButton(name, order, icon)
     btn.AutoButtonColor = false
     btn.BorderSizePixel = 0
     btn.LayoutOrder = order
-    btn.Visible = not (hideShindoPages and ShindoOnlyPages[name]) and not (hideNonChessPages and name ~= "Home" and name ~= "Chess" and name ~= "Settings") and not (hideChessPage and name == "Chess") and not (hideUniversalPage and UniversalPages[name]) and not (hidePlayerEspForUniversal and (name == "Player" or name == "ESP"))
+    btn.Visible = not (hideShindoPages and ShindoOnlyPages[name]) and not (hideNonChessPages and name ~= "Home" and name ~= "Chess" and name ~= "Settings") and not (hideChessPage and name == "Chess") and not (hideUniversalPage and UniversalPages[name]) and not (hidePlayerEspForUniversal and (name == "Player" or name == "ESP")) and not (Config.Game == "apl" and (name == "ESP" or name == "Player"))
     btn.Parent = navContainer
     Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 7)
     local textPad = Instance.new("UIPadding", btn)
@@ -9811,7 +9828,7 @@ do
     versionRight.TextColor3 = Theme.Accent
     local statusRight = createInfoRow(body, "Status", "Active", 1)
     statusRight.TextColor3 = Theme.Success
-    local gameNames = { shindo = "Shindo Life", mm2 = "Murder Mystery 2", blade = "Blade Ball", throwfood = "Throw Food For Animals", snipe = "Snipe For Animals" }
+    local gameNames = { shindo = "Shindo Life", mm2 = "Murder Mystery 2", blade = "Blade Ball", throwfood = "Throw Food For Animals", snipe = "Snipe For Animals", apl = "Anime Pixel Legends" }
     -- A game the hub has its own pages for keeps its fixed name; anything else shows the real Roblox
     -- place name. If the early lookup timed out (Config.PlaceName nil) it is fetched again here in the
     -- background and the row updates when it returns; "Unknown" only if Roblox gives no name at all.
@@ -14262,7 +14279,6 @@ end)()
         if type(d.ShowPing) == "boolean" then setShowPing(d.ShowPing) end
         if type(d.ToggleUI) == "string" and Enum.KeyCode[d.ToggleUI] then Config.ToggleKey = Enum.KeyCode[d.ToggleUI] end
         if type(d.AntiAFK) == "boolean" and d.AntiAFK ~= S.antiAfk then setAntiAfk(d.AntiAFK) end
-        if type(d.InfiniteJump) == "boolean" then State.InfiniteJump = d.InfiniteJump end
         if type(d.QuickInteract) == "boolean" and d.QuickInteract ~= S.quick then setQuick(d.QuickInteract) end
         if type(d.HidePlayers) == "boolean" and d.HidePlayers ~= S.hide then setHide(d.HidePlayers) end
         if type(d.ReduceCPU) == "boolean" then setCpu(d.ReduceCPU) end
@@ -14318,7 +14334,6 @@ end)()
 
     local cardMisc, bodyMisc = createCard(colLeft, "Misc", 3)
     createToggle(bodyMisc, "Anti AFK", 1, function() return S.antiAfk end, setAntiAfk)
-    createToggle(bodyMisc, "Infinite Jump", 2, function() return State.InfiniteJump end, function(v) State.InfiniteJump = v end)
 
     local cardPerf, bodyPerf = createCard(colLeft, "Performance", 4)
     createToggle(bodyPerf, "Hide Players", 1, function() return S.hide end, setHide)
@@ -30939,6 +30954,1362 @@ end)()
             if not v and holding then release() end
         end, nil, "Clicks when the real ball targets you and impact is inside the window. Hotkey: P.")
     end
+end)()
+
+-- ===================== ANIME PIXEL LEGENDS =====================
+-- Game page built into the hub. Everything that reads the game (Remotes, Shared/Client modules, "Data" and "Battle" events) is UNVERIFIED on the current build.
+-- Matched by GameId 10774764208 (Config.Games entry "apl"). Saved settings: EggzyAnimePixelLegends.json in the executor workspace.
+;(function()
+    if Config.Game ~= "apl" then return end
+
+    local HttpService = game:GetService("HttpService")
+    local StarterGui = game:GetService("StarterGui")
+    local GuiService = game:GetService("GuiService")
+    local TeleportService = game:GetService("TeleportService")
+    local LP = Players.LocalPlayer
+
+    -- ===== settings (auto-saved) =====
+    local S = {
+        -- play
+        AutoSpecials = false, SpeedPick = "Fastest unlocked", WaveReset = 0, LowFx = false, GearAb = false,
+        Queue = false, Order = "WorldBoss,GuildBoss,BossRush,Raid,ElemRush,Arena,Dungeon,Story",
+        Story = "Off", StoryDiff = "Auto", StoryStage = 1, PowerGate = 80,
+        Retry = true, RestAfter = 3, RestMins = 10,
+        Revive = false, ReviveKeep = 0, ReviveMax = 5,
+        -- bosses
+        Raid = false, RaidBoss = "First unlocked", RaidDiff = "NORMAL",
+        Rush = false, RushPick = "First", RushBank = 0,
+        Elem = false, ElemBoss = "Any",
+        WB = false, GBoss = false, SecretFight = false, SecretPower = true,
+        Arena = false, ArenaMax = 110,
+        Dungeon = false, DungeonDiff = 1,
+        -- summon
+        Summon = false, Banner = "Standard", Tier = "Normal", Batch = 10, GemReserve = 5000, SummonMax = 0, StopMythic = true, Want = "",
+        FreeSummon = false, SkipAnim = false, GemCap = 0,
+        -- heroes
+        BestTeam = false, TeamMode = "Meta (2 front, healer, damage)", SwapLevel = 0,
+        AutoLevel = false, LevelWho = "Team", TargetLevel = 0, LevelOrder = "Lowest first",
+        Awaken = false, Dupes = false, Medals = false, Bond = false, Skill = false, SkillPath = "Branch 1 first",
+        ScrollKeep = 0,
+        -- gear
+        EquipGear = false, UpgradeGear = false, UpgradeMin = 1, Reforge = false, ReforgeTier = 3, Salvage = false, SalvageMax = 1, OreKeep = 0,
+        Crests = false, CrestRarity = 3, CrestKeep = 0,
+        -- pets
+        Hatch = false, EggKeep = 0, HatchBatch = 1, Beast = false, EquipPet = false, Fuse = false, SellPets = false, KeepPets = 2, KeepShiny = true,
+        -- ramen
+        Cook = false, Meal = "", MealKeep = 1, Eat = false,
+        -- guild + tavern
+        GuildDaily = false, Donate = 0, GuildClaims = false, GuildShop = false, GuildShopItems = "ekey,scroll,ore,crest,egg", TokenKeep = 0,
+        JoinGuild = false, GuildId = "", Tavern = false, TavernMax = 24, ProtectTeam = true,
+        -- rewards
+        Claims = false, LootBags = false, Codes = "", ArenaShop = false, ArenaShopItems = "gems,scroll,crest,egg,mtoken", Gifts = false, Tutorial = false,
+        -- extras
+        Notify = true, AntiAFK = true, ReloadTP = true, Reconnect = true,
+    }
+    local CFG = "EggzyAnimePixelLegends.json"
+    pcall(function()
+        local t = HttpService:JSONDecode(readfile(CFG))
+        for k, v in pairs(t) do if S[k] ~= nil and type(v) == type(S[k]) then S[k] = v end end
+    end)
+    S._paused, S._jobId = false, "" -- UI-only values, never read back from the file
+    local function save() pcall(function() writefile(CFG, HttpService:JSONEncode(S)) end) end
+
+    local function notify(title, text)
+        if not S.Notify then return end
+        pcall(function() StarterGui:SetCore("SendNotification", { Title = title, Text = text, Duration = 4 }) end)
+    end
+    local function conn(sig, f) return track(sig:Connect(function(...) pcall(f, ...) end)) end
+    local function loop(dt, f)
+        task.spawn(function()
+            while Alive do
+                if not S._paused then pcall(f) end
+                task.wait(type(dt) == "function" and dt() or dt)
+            end
+        end)
+    end
+
+    -- ===== pages (created now, filled once the game's data is there) =====
+    createNavButton("Play", 3, "▶")
+    local pPlay = createPage("Play")
+    createNavButton("Bosses", 4, "◉")
+    local pBosses = createPage("Bosses")
+    createNavButton("Summon", 6, "✦")
+    local pSummon = createPage("Summon")
+    createNavButton("Heroes", 7, "◈")
+    local pHeroes = createPage("Heroes")
+    createNavButton("Pets", 8, "◇")
+    local pPets = createPage("Pets")
+    createNavButton("More", 9, "≡")
+    local pMore = createPage("More")
+
+    -- ===== small controls in the hub's style =====
+    local function rowFrame(parent, order, h)
+        local f = Instance.new("Frame")
+        f.Size = UDim2.new(1, 0, 0, h or 36)
+        f.BackgroundColor3 = Theme.Surface
+        f.BackgroundTransparency = 0.15
+        f.BorderSizePixel = 0
+        f.LayoutOrder = order
+        f.Parent = parent
+        Instance.new("UICorner", f).CornerRadius = UDim.new(0, 7)
+        local st = Instance.new("UIStroke")
+        st.Color = Theme.BorderSoft
+        st.Thickness = 1
+        st.Transparency = 0.6
+        st.Parent = f
+        return f
+    end
+    local function rowText(parent, text, widthScale, rightPad)
+        local l = Instance.new("TextLabel")
+        l.Size = UDim2.new(widthScale or 1, -(rightPad or 24), 1, 0)
+        l.Position = UDim2.fromOffset(12, 0)
+        l.BackgroundTransparency = 1
+        l.Text = text
+        l.TextColor3 = Theme.Text
+        l.Font = Enum.Font.GothamMedium
+        l.TextSize = 12
+        l.TextXAlignment = Enum.TextXAlignment.Left
+        l.TextTruncate = Enum.TextTruncate.AtEnd
+        l.Parent = parent
+        return l
+    end
+    local function fmtNum(v)
+        if math.abs(v - math.floor(v + 0.0001)) < 0.001 then return tostring(math.floor(v + 0.0001)) end
+        return string.format("%.1f", v)
+    end
+
+    local function newCard(page, title, order)
+        local _, body = createCard(page, title, order)
+        local n = 0
+        local function nx() n = n + 1 return n end
+        local C = { body = body }
+        function C.toggle(label, key, desc, cb)
+            createToggle(body, label, nx(), function() return S[key] end, function(v) S[key] = v save() if cb then cb(v) end end, nil, desc)
+        end
+        function C.number(label, key, mn, mx, step)
+            local row = rowFrame(body, nx(), 36)
+            rowText(row, label, 1, 160)
+            local box = Instance.new("TextBox")
+            box.Size = UDim2.fromOffset(64, 22)
+            box.Position = UDim2.new(1, -118, 0.5, -11)
+            box.BackgroundColor3 = Theme.Off
+            box.Text = fmtNum(S[key])
+            box.TextColor3 = Theme.Accent
+            box.Font = Enum.Font.GothamBold
+            box.TextSize = 12
+            box.ClearTextOnFocus = false
+            box.BorderSizePixel = 0
+            box.Parent = row
+            Instance.new("UICorner", box).CornerRadius = UDim.new(0, 5)
+            local function set(v)
+                if v < mn then v = mn end
+                if v > mx then v = mx end
+                if step >= 1 then v = math.floor(v + 0.5) end
+                S[key] = v
+                box.Text = fmtNum(v)
+                save()
+            end
+            box.FocusLost:Connect(function()
+                local v = tonumber(box.Text)
+                if v then set(v) else box.Text = fmtNum(S[key]) end
+            end)
+            local function btn(text, xOff, delta)
+                local b = Instance.new("TextButton")
+                b.Size = UDim2.fromOffset(22, 22)
+                b.Position = UDim2.new(1, xOff, 0.5, -11)
+                b.BackgroundColor3 = Theme.Off
+                b.Text = text
+                b.TextColor3 = Theme.Text
+                b.Font = Enum.Font.GothamBold
+                b.TextSize = 14
+                b.AutoButtonColor = false
+                b.BorderSizePixel = 0
+                b.Parent = row
+                Instance.new("UICorner", b).CornerRadius = UDim.new(0, 5)
+                b.MouseButton1Click:Connect(function() set(S[key] + delta) end)
+            end
+            btn("-", -148, -step)
+            btn("+", -46, step)
+        end
+        -- dropdown: a header row that opens a list under it; options is a list or a function returning one (values may be numbers)
+        function C.choice(label, key, options, cb)
+            local wrap = Instance.new("Frame")
+            wrap.Size = UDim2.new(1, 0, 0, 0)
+            wrap.AutomaticSize = Enum.AutomaticSize.Y
+            wrap.BackgroundTransparency = 1
+            wrap.LayoutOrder = nx()
+            wrap.Parent = body
+            local wl = Instance.new("UIListLayout", wrap)
+            wl.Padding = UDim.new(0, 3)
+            wl.SortOrder = Enum.SortOrder.LayoutOrder
+            local head = Instance.new("TextButton")
+            head.Size = UDim2.new(1, 0, 0, 36)
+            head.BackgroundColor3 = Theme.Surface
+            head.BackgroundTransparency = 0.15
+            head.BorderSizePixel = 0
+            head.Text = ""
+            head.AutoButtonColor = false
+            head.LayoutOrder = 0
+            head.Parent = wrap
+            Instance.new("UICorner", head).CornerRadius = UDim.new(0, 7)
+            local hs = Instance.new("UIStroke")
+            hs.Color = Theme.BorderSoft
+            hs.Thickness = 1
+            hs.Transparency = 0.6
+            hs.Parent = head
+            rowText(head, label, 0.4, 12)
+            local summary = Instance.new("TextLabel")
+            summary.Size = UDim2.new(0.6, -34, 1, 0)
+            summary.Position = UDim2.new(0.4, 0, 0, 0)
+            summary.BackgroundTransparency = 1
+            summary.TextColor3 = Theme.Accent
+            summary.Font = Enum.Font.GothamMedium
+            summary.TextSize = 11
+            summary.TextXAlignment = Enum.TextXAlignment.Right
+            summary.TextTruncate = Enum.TextTruncate.AtEnd
+            summary.Parent = head
+            local arrow = Instance.new("TextLabel")
+            arrow.Size = UDim2.fromOffset(24, 36)
+            arrow.Position = UDim2.new(1, -28, 0, 0)
+            arrow.BackgroundTransparency = 1
+            arrow.Text = "v"
+            arrow.TextColor3 = Theme.TextDim
+            arrow.Font = Enum.Font.GothamBold
+            arrow.TextSize = 12
+            arrow.Parent = head
+            local list = Instance.new("ScrollingFrame")
+            list.Size = UDim2.new(1, 0, 0, 150)
+            list.BackgroundColor3 = Theme.Surface
+            list.BackgroundTransparency = 0.3
+            list.BorderSizePixel = 0
+            list.ScrollBarThickness = 3
+            list.ScrollBarImageColor3 = Theme.Accent
+            list.CanvasSize = UDim2.new()
+            list.AutomaticCanvasSize = Enum.AutomaticSize.Y
+            list.Visible = false
+            list.LayoutOrder = 1
+            list.Parent = wrap
+            Instance.new("UICorner", list).CornerRadius = UDim.new(0, 6)
+            local lp = Instance.new("UIPadding", list)
+            lp.PaddingTop, lp.PaddingBottom, lp.PaddingLeft, lp.PaddingRight = UDim.new(0, 4), UDim.new(0, 4), UDim.new(0, 4), UDim.new(0, 4)
+            local ll = Instance.new("UIListLayout", list)
+            ll.Padding = UDim.new(0, 2)
+            ll.SortOrder = Enum.SortOrder.LayoutOrder
+            local open = false
+            local function opts() local o = type(options) == "function" and options() or options return type(o) == "table" and o or {} end
+            local function paint() summary.Text = tostring(S[key]) end
+            local function rebuild()
+                for _, c in ipairs(list:GetChildren()) do if c:IsA("TextButton") then c:Destroy() end end
+                for i, v in ipairs(opts()) do
+                    local on = (v == S[key])
+                    local b = Instance.new("TextButton")
+                    b.Size = UDim2.new(1, 0, 0, 26)
+                    b.BackgroundColor3 = on and Theme.Picked or Theme.Surface
+                    b.BorderSizePixel = 0
+                    b.Text = tostring(v)
+                    b.TextColor3 = on and Theme.Accent or Theme.Text
+                    b.Font = Enum.Font.GothamMedium
+                    b.TextSize = 12
+                    b.TextXAlignment = Enum.TextXAlignment.Left
+                    b.AutoButtonColor = false
+                    b.LayoutOrder = i
+                    b.Parent = list
+                    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 5)
+                    Instance.new("UIPadding", b).PaddingLeft = UDim.new(0, 10)
+                    b.MouseButton1Click:Connect(function()
+                        S[key] = v
+                        save()
+                        open = false
+                        list.Visible = false
+                        arrow.Text = "v"
+                        paint()
+                        if cb then cb(v) end
+                    end)
+                end
+            end
+            head.MouseButton1Click:Connect(function()
+                open = not open
+                list.Visible = open
+                arrow.Text = open and "^" or "v"
+                if open then rebuild() end
+            end)
+            paint()
+        end
+        function C.input(label, key, placeholder, onEnter)
+            local row = rowFrame(body, nx(), 36)
+            rowText(row, label, 0.4, 12)
+            local box = Instance.new("TextBox")
+            box.Size = UDim2.new(0.6, -20, 0, 24)
+            box.Position = UDim2.new(0.4, 6, 0.5, -12)
+            box.BackgroundColor3 = Theme.Off
+            box.Text = tostring(S[key] or "")
+            box.PlaceholderText = placeholder or ""
+            box.PlaceholderColor3 = Theme.TextMuted
+            box.TextColor3 = Theme.Accent
+            box.Font = Enum.Font.GothamMedium
+            box.TextSize = 11
+            box.ClearTextOnFocus = false
+            box.TextTruncate = Enum.TextTruncate.AtEnd
+            box.BorderSizePixel = 0
+            box.Parent = row
+            Instance.new("UICorner", box).CornerRadius = UDim.new(0, 5)
+            box.FocusLost:Connect(function(enter)
+                if not enter then return end
+                S[key] = box.Text
+                save()
+                if onEnter then onEnter(box.Text) end
+            end)
+        end
+        function C.button(label, fn)
+            local row = Instance.new("TextButton")
+            row.Size = UDim2.new(1, 0, 0, 34)
+            row.BackgroundColor3 = Theme.Surface
+            row.BackgroundTransparency = 0.15
+            row.BorderSizePixel = 0
+            row.Text = ""
+            row.AutoButtonColor = false
+            row.LayoutOrder = nx()
+            row.Parent = body
+            Instance.new("UICorner", row).CornerRadius = UDim.new(0, 7)
+            local rs = Instance.new("UIStroke")
+            rs.Color = Theme.BorderSoft
+            rs.Thickness = 1
+            rs.Transparency = 0.6
+            rs.Parent = row
+            rowText(row, label, 1, 48)
+            local arrow = Instance.new("TextLabel")
+            arrow.Size = UDim2.fromOffset(28, 34)
+            arrow.Position = UDim2.new(1, -34, 0, 0)
+            arrow.BackgroundTransparency = 1
+            arrow.Text = ">"
+            arrow.TextColor3 = Theme.Accent
+            arrow.Font = Enum.Font.GothamBold
+            arrow.TextSize = 14
+            arrow.Parent = row
+            row.MouseEnter:Connect(function() row.BackgroundColor3 = Theme.SurfaceHover end)
+            row.MouseLeave:Connect(function() row.BackgroundColor3 = Theme.Surface end)
+            row.MouseButton1Click:Connect(function() task.spawn(function() pcall(fn) end) end)
+        end
+        function C.info(label, value) return createInfoRow(body, label, value, nx()) end
+        -- wrapped text block that grows with its content; returns a setter
+        function C.note(text)
+            local l = Instance.new("TextLabel")
+            l.Size = UDim2.new(1, 0, 0, 0)
+            l.AutomaticSize = Enum.AutomaticSize.Y
+            l.BackgroundTransparency = 1
+            l.Text = text
+            l.RichText = true
+            l.TextWrapped = true
+            l.TextColor3 = Theme.TextDim
+            l.Font = Enum.Font.Gotham
+            l.TextSize = 11
+            l.TextXAlignment = Enum.TextXAlignment.Left
+            l.TextYAlignment = Enum.TextYAlignment.Top
+            l.LayoutOrder = nx()
+            l.Parent = body
+            return function(s) if l.Parent then l.Text = s end end
+        end
+        return C
+    end
+
+    -- ===== backend + menu, built once the game's remotes exist =====
+    task.spawn(function()
+        local loading = newCard(pPlay, "Anime Pixel Legends", 0)
+        local loadingInfo = loading.info("Status", "waiting for the game's data...")
+
+        local RS = ReplicatedStorage
+        local R = RS:WaitForChild("Remotes", 30)
+        if not R then
+            loadingInfo.Text = "Remotes folder not found: wrong game or build"
+            return
+        end
+
+        -- ----- game access -----
+        local function side(fn, ...) -- game module calls run in a throwaway thread: they can strip executor capabilities from the caller
+            local res
+            task.spawn(function(...) res = table.pack(pcall(fn, ...)) end, ...)
+            local t0 = os.clock()
+            while not res do
+                if os.clock() - t0 > 10 then return nil end
+                task.wait()
+            end
+            if not res[1] then return nil end
+            return table.unpack(res, 2, res.n)
+        end
+        local function call(name, ...) -- the game's own request, same arguments its menus send
+            if name:find("Admin") then return nil end -- never touch the admin remotes
+            local r = R:FindFirstChild(name)
+            if not (r and r:IsA("RemoteFunction")) then return nil end
+            local okC, res = pcall(r.InvokeServer, r, ...)
+            if okC and type(res) == "table" then return res end
+            return nil
+        end
+        local function fire(name, ...) local r = R:FindFirstChild(name) if r and r:IsA("RemoteEvent") then pcall(r.FireServer, r, ...) end end
+        local function ok(res) return type(res) == "table" and res.ok ~= false end
+        local function mod(folder, n) local f = RS:FindFirstChild(folder) local m = f and f:FindFirstChild(n) return m and m:IsA("ModuleScript") and side(require, m) or nil end
+        local function M(t, fn, ...) local f = type(t) == "table" and t[fn] if type(f) ~= "function" then return nil end return side(f, ...) end
+        local GM = {}
+        for _, n in ipairs({"Story", "Defs", "Raid", "BossRush", "ElemRush", "WorldBoss", "Tavern", "Ramen", "Pets", "Meta", "Guild", "TokenShop", "SkillTree", "Balance", "Crests", "Equip", "Arena"}) do GM[n] = mod("Shared", n) end
+        GM.BannerUI = mod("Client", "BannerUI")
+        local function now() return math.floor(workspace:GetServerTimeNow()) end
+
+        -- the whole save arrives in one "Data" event; the game's own copy is read once at load
+        local D = {}
+        do
+            local UIm = mod("Client", "UI")
+            if UIm and getupvalues then
+                pcall(function() for _, x in pairs(getupvalues(UIm.OnData)) do if type(x) == "table" and type(rawget(x, "gems")) == "number" and type(rawget(x, "owned")) == "table" then D = x end end end)
+            end
+            local ev = R:FindFirstChild("Data")
+            if ev then conn(ev.OnClientEvent, function(p) if type(p) == "table" then D = p end end) end
+        end
+        local function owned() local t = {} for k in pairs(D.owned or {}) do t[#t + 1] = k end return t end
+        local function char(k) return GM.Defs and GM.Defs.Chars and GM.Defs.Chars[k] end
+        local function rarity(k) local c = char(k) return c and c.rarity or 0 end
+        local function power() return LP:GetAttribute("Power") or 0 end
+        local function nameOf(k) local c = char(k) return c and c.name or tostring(k) end
+
+        -- ----- session log (every spend is counted) -----
+        local SES = { gems0 = nil, spent = 0, summons = 0, revives = 0, losses = 0, restUntil = 0, log = {} }
+        local function note(t) table.insert(SES.log, 1, os.date("%H:%M ") .. t) if #SES.log > 8 then table.remove(SES.log) end end
+        local function canSpend(cost) -- gem reserve + the shared cap for every auto-spender
+            if (D.gems or 0) - cost < S.GemReserve then return false end
+            if S.GemCap > 0 and SES.spent + cost > S.GemCap then return false end
+            return true
+        end
+
+        -- ----- battle state -----
+        local B = { mode = "infinite", st = nil, since = os.clock(), rushBosses = 0, busy = false, last = {} }
+        local MODE_KEYS = {"story", "raid", "gboss", "erush", "duel", "rush", "dg", "arena", "wb", "sb", "secret"}
+        local function modeOf(p)
+            if type(p) ~= "table" then return "infinite" end
+            for _, k in ipairs(MODE_KEYS) do if p[k] then return k end end
+            return "infinite"
+        end
+        local LEAVE = { rushend = "BossRush", raidend = "Raid", erushend = "Elem", arenaend = "Arena", dgend = "Dungeon" }
+        local handlers = {}
+        do
+            local ev = R:FindFirstChild("Battle")
+            if ev then conn(ev.OnClientEvent, function(k, p)
+                if k == "state" then
+                    local m = modeOf(p)
+                    if m ~= B.mode then B.since = os.clock() if m == "rush" then B.rushBosses = 0 end end
+                    B.mode, B.st = m, p
+                elseif LEAVE[k] then
+                    local r = LEAVE[k] == "BossRush" and "Rush" or LEAVE[k]
+                    task.delay(2.5, function() call(r, "leave") end) -- skip the result screen
+                end
+                local h = handlers[k]
+                if h then task.spawn(pcall, h, p) end
+            end) end
+        end
+        local function idle() return B.mode == "infinite" and not B.busy end
+
+        -- ----- game settings the hub can switch (same as the game's settings menu) -----
+        local function opt(key, val) fire("Setting", "opt", {key, val}) if type(D.opts) == "table" then D.opts[key] = val end end
+        local function speedOptions()
+            local mx = tonumber(M(GM.Defs, "MaxSpeed", D)) or 1
+            local t = {"Fastest unlocked"} for i = 1, math.max(1, math.floor(mx)) do t[#t + 1] = i .. "x" end
+            table.insert(t, "Off")
+            return t
+        end
+        local function applySpeed()
+            local mx = tonumber(M(GM.Defs, "MaxSpeed", D)) or 1
+            local want = S.SpeedPick == "Fastest unlocked" and mx or (tonumber(S.SpeedPick:match("%d+")) or 1)
+            want = math.clamp(want, 1, mx) -- never above what the account has unlocked
+            if D.speed ~= want then fire("Setting", "speed", want) end
+        end
+
+        -- ----- mode queue -----
+        local Q = {} -- name -> {on, ready, start}
+        local qNext = {} -- name -> earliest retry time after a refusal
+        local function refuse(n, secs) qNext[n] = os.clock() + (secs or 60) end
+        local function storyDiffOptions() local t = {"Auto"} for _, d in ipairs(GM.Story and GM.Story.Diffs or {}) do t[#t + 1] = d.name end return t end
+        local function diffIndex(name, list) for i, d in ipairs(list or {}) do if d.name == name then return i end end return 1 end
+
+        Q.Story = {
+            on = function() return S.Story ~= "Off" end,
+            ready = function()
+                if os.clock() < SES.restUntil then return false end
+                return true
+            end,
+            start = function()
+                local St = GM.Story
+                if not St then return false end
+                local di, stage
+                if S.Story == "Progress" then
+                    if S.StoryDiff == "Auto" then di, stage = M(St, "Continue", D)
+                    else di = diffIndex(S.StoryDiff, St.Diffs) stage = M(St, "Next", M(St, "Prog", D, di)) end
+                else
+                    di = S.StoryDiff == "Auto" and 1 or diffIndex(S.StoryDiff, St.Diffs)
+                    stage = S.StoryStage
+                end
+                di, stage = tonumber(di) or 1, tonumber(stage) or 1
+                local rec = tonumber(M(St, "RecPower", stage, di)) or 0
+                if rec > 0 and power() < rec * S.PowerGate / 100 then refuse("Story", 120) B.last.Story = "power gate: need " .. math.floor(rec * S.PowerGate / 100) return false end
+                local auto = S.Story == "Repeat" and "repeat" or true
+                if D.storyAuto ~= auto then fire("Setting", "storyAuto", auto) D.storyAuto = auto end
+                local id = St.Diffs and St.Diffs[di] and St.Diffs[di].id or di
+                local res = call("Story", "start", stage, id)
+                B.last.Story = (ok(res) and "started " or "refused ") .. "stage " .. stage .. ((res and res.msg) and (" · " .. tostring(res.msg)) or "")
+                return ok(res)
+            end,
+        }
+        Q.Raid = {
+            on = function() return S.Raid end,
+            ready = function() return true end,
+            start = function()
+                local Rd = GM.Raid
+                if not Rd then return false end
+                local boss = S.RaidBoss
+                if boss == "First unlocked" or not (Rd.Bosses and Rd.Bosses[boss]) then boss = Rd.List and Rd.List[1] or Rd.BossKey end
+                local di = diffIndex(S.RaidDiff, Rd.Diffs)
+                local rec = Rd.Diffs and Rd.Diffs[di] and Rd.Diffs[di].rec or 0
+                if rec > 0 and power() < rec * S.PowerGate / 100 then refuse("Raid", 300) B.last.Raid = "power gate" return false end
+                local res = call("Raid", "create", di, boss)
+                if ok(res) then task.wait(0.5) res = call("Raid", "start") end
+                B.last.Raid = ok(res) and "started" or ("refused · " .. tostring(res and res.msg or "?"))
+                return ok(res)
+            end,
+        }
+        Q.BossRush = {
+            on = function() return S.Rush end,
+            ready = function() return (tonumber(M(GM.BossRush, "RestLeft", D.rushClearAt, now())) or 0) <= 0 end,
+            start = function()
+                local list = GM.BossRush and GM.BossRush.Rushes or {}
+                local id = list[1] and list[1].id
+                for _, r in ipairs(list) do if r.name == S.RushPick or r.id == S.RushPick then id = r.id end end
+                if not id then return false end
+                local res = call("Rush", "start", id)
+                B.last.BossRush = ok(res) and "started" or ("refused · " .. tostring(res and res.msg or "?"))
+                return ok(res)
+            end,
+        }
+        Q.ElemRush = {
+            on = function() return S.Elem end,
+            ready = function() return true end,
+            start = function()
+                local E = GM.ElemRush
+                if not E then return false end
+                local key
+                for k, b in pairs(E.Bosses or {}) do
+                    local bk = type(b) == "table" and (b.key or b.id) or k
+                    if S.ElemBoss == "Any" or S.ElemBoss == (type(b) == "table" and b.name) or S.ElemBoss == bk then key = key or bk end
+                end
+                if not key then return false end
+                local res = call("Elem", "start", key)
+                B.last.ElemRush = ok(res) and "started" or ("refused · " .. tostring(res and res.msg or "?"))
+                return ok(res)
+            end,
+        }
+        Q.WorldBoss = {
+            on = function() return S.WB end,
+            ready = function() return M(GM.WorldBoss, "Up", now()) == true end,
+            start = function()
+                local res = call("WorldBoss", "fight")
+                B.last.WorldBoss = ok(res) and "joined" or ("refused · " .. tostring(res and res.msg or "?"))
+                return ok(res)
+            end,
+        }
+        Q.GuildBoss = {
+            on = function() return S.GBoss end,
+            ready = function() return type(D.guild) == "string" and D.guild ~= "" end,
+            start = function()
+                local res = call("Guild", "bossstart")
+                B.last.GuildBoss = ok(res) and "started" or ("refused · " .. tostring(res and res.msg or "?"))
+                return ok(res)
+            end,
+        }
+        Q.Arena = {
+            on = function() return S.Arena end,
+            ready = function() return true end,
+            start = function()
+                local res = call("Arena", "find")
+                if not (ok(res) and type(res.list) == "table") then B.last.Arena = "no fights left" return false end
+                if (tonumber(res.left) or 1) <= 0 then B.last.Arena = "no fights left" return false end
+                local best, bp
+                for _, o in ipairs(res.list) do
+                    local p = tonumber(o.power) or math.huge
+                    if p <= power() * S.ArenaMax / 100 and (not bp or p < bp) then best, bp = o, p end
+                end
+                if not best then B.last.Arena = "every opponent is too strong" return false end
+                local r2 = call("Arena", "fight", best.userId)
+                B.last.Arena = ok(r2) and ("fighting " .. tostring(best.name or best.userId)) or ("refused · " .. tostring(r2 and r2.msg or "?"))
+                return ok(r2)
+            end,
+        }
+        Q.Dungeon = {
+            on = function() return S.Dungeon end,
+            ready = function() return true end,
+            start = function()
+                local res = call("Dungeon", "solo", S.DungeonDiff)
+                if ok(res) then task.wait(0.5) res = call("Dungeon", "begin", nil) end
+                B.last.Dungeon = ok(res) and "started" or ("refused · " .. tostring(res and res.msg or "?"))
+                return ok(res)
+            end,
+        }
+        local function order() local t = {} for n in (S.Order .. ","):gmatch("%s*([^,]-)%s*,") do if Q[n] then t[#t + 1] = n end end return t end
+        loop(3, function()
+            if not S.Queue or not idle() or not D.owned then return end
+            if os.clock() - B.since < 4 then return end -- let the result screen settle first
+            for _, n in ipairs(order()) do
+                local q = Q[n]
+                if q.on() and os.clock() >= (qNext[n] or 0) and q.ready() then
+                    B.busy = true
+                    local started = false
+                    pcall(function() started = q.start() end)
+                    B.busy = false
+                    if started then note(n .. " started") B.since = os.clock() refuse(n, 20) return end
+                    refuse(n, n == "WorldBoss" and 30 or 180) -- refused: try the next mode, come back later
+                end
+            end
+        end)
+
+        -- ----- results and choices inside modes -----
+        handlers.rushwin = function() -- a boss down: keep going or bank the pile
+            B.rushBosses = B.rushBosses + 1
+            task.wait(1.2)
+            if not S.Rush then return end
+            if S.RushBank > 0 and B.rushBosses >= S.RushBank then call("Rush", "quit") note("Boss rush banked after " .. B.rushBosses)
+            else call("Rush", "continue") end
+        end
+        handlers.storyend = function(p)
+            local won = type(p) == "table" and (p.win or p.won or p.ok or p.cleared)
+            if won then SES.losses = 0 return end
+            SES.losses = SES.losses + 1
+            if S.RestAfter > 0 and SES.losses >= S.RestAfter then
+                SES.restUntil = os.clock() + S.RestMins * 60 SES.losses = 0
+                note("Resting " .. S.RestMins .. " min after " .. S.RestAfter .. " losses")
+                return
+            end
+            if S.Retry and S.Story ~= "Off" then task.wait(2) call("Story", "retry") end
+        end
+        handlers.defeat = handlers.storyend
+        handlers.dgchoice = function(p) -- floor reward: take the highest tier
+            if not S.Dungeon or type(p) ~= "table" or type(p.options) ~= "table" then return end
+            local bi, bt = 1, -1
+            for i, o in ipairs(p.options) do local t = tonumber(o.tier) or 0 if t > bt then bi, bt = i, t end end
+            task.wait(0.8) call("Dungeon", "pick", bi)
+        end
+        handlers.gbossend = function() if S.GBoss then task.wait(2) call("Guild", "bossclaim") end end
+        handlers.rvoffer = function() -- revive tokens: reserve + per-session limit
+            if not S.Revive then return end
+            if (D.reviveTokens or 0) <= S.ReviveKeep or SES.revives >= S.ReviveMax then return end
+            task.wait(0.6)
+            if ok(call("Revive", "token")) then SES.revives = SES.revives + 1 note("Used a revive token") end
+        end
+        handlers.gearready = function(p) if S.GearAb and type(p) == "table" and p.on then fire("GearAbility", p.id, p.item) end end
+        handlers.secret = function() -- a secret boss shows up
+            if not S.SecretFight then return end
+            if S.SecretPower then
+                local rec = GM.Raid and GM.Raid.Secret and tonumber(GM.Raid.Secret.rec) or 0
+                if rec > 0 and power() < rec then note("Secret boss skipped: power too low") return end
+            end
+            task.wait(1) if ok(call("Secret", "fight")) then note("Fighting the secret boss") end
+        end
+
+        -- ----- summoning (gems only: paid summons are never touched) -----
+        local function bannerOptions()
+            local t = {"Standard"}
+            local t0 = now()
+            for _, b in ipairs(GM.Defs and GM.Defs.Banners or {}) do if M(GM.Defs, "BannerLive", b, t0) then t[#t + 1] = b.name end end
+            return t
+        end
+        local function tierOptions() local t = {"Normal"} for _, v in ipairs(GM.Defs and GM.Defs.SummonTiers or {}) do if v.cost then t[#t + 1] = v.name end end return t end
+        local function wantList() local t = {} for w in (S.Want .. ","):gmatch("%s*([^,]-)%s*,") do if w ~= "" then t[#t + 1] = w:lower() end end return t end
+        local function wantDone()
+            local w = wantList()
+            if #w == 0 then return false end
+            for _, n in ipairs(w) do
+                local have = false
+                for k in pairs(D.owned or {}) do if k:lower() == n or nameOf(k):lower() == n then have = true end end
+                if not have then return false end
+            end
+            return true
+        end
+        local function rollArgs()
+            local bannerId, tier
+            for _, b in ipairs(GM.Defs and GM.Defs.Banners or {}) do if b.name == S.Banner then bannerId = b.id end end
+            for _, v in ipairs(GM.Defs and GM.Defs.SummonTiers or {}) do if v.name == S.Tier then tier = v end end
+            local featured = not bannerId and M(GM.BannerUI, "FeaturedNow") or nil
+            return bannerId, featured, tier
+        end
+        loop(2.5, function()
+            if not D.owned then return end
+            if S.FreeSummon and (tonumber(M(GM.Defs, "FreeLeft", D, now())) or 1) <= 0 then
+                local bannerId, featured = rollArgs()
+                if ok(call("Roll", 10, bannerId, "free", featured, nil)) then note("Free summon used") end
+            end
+            if not S.Summon then return end
+            if S.SummonMax > 0 and SES.summons >= S.SummonMax then return end
+            if wantDone() then return end
+            local bannerId, featured, tier = rollArgs()
+            local n = S.Batch
+            local cost = tonumber(M(GM.Defs, "SummonCost", D, n, nil, tier)) or math.huge
+            if not canSpend(cost) then return end
+            local before = {} for k in pairs(D.owned or {}) do before[k] = true end
+            local res = call("Roll", n, bannerId, nil, featured, tier and tier.id or nil)
+            if not ok(res) then return end
+            SES.spent, SES.summons = SES.spent + cost, SES.summons + n
+            task.wait(1)
+            for k in pairs(D.owned or {}) do
+                if not before[k] then
+                    note("New: " .. nameOf(k))
+                    if S.StopMythic and rarity(k) >= 4 then S.Summon = false save() note("Stopped: new mythic " .. nameOf(k)) end
+                end
+            end
+        end)
+
+        -- ----- heroes -----
+        local function heroPower(k)
+            local lv = tonumber(D.lv and D.lv[k]) or 1
+            local evo = D.evo and D.evo[k] == true
+            local atk, hp = M(GM.Defs, "Stats", k, lv, evo)
+            return (tonumber(atk) or 0) * 8 + (tonumber(hp) or 0) * 0.4
+        end
+        local function roleOf(k) return tostring(M(GM.Defs, "Role", k) or "balanced") end
+        local function bestTeam()
+            local list = {}
+            local cap = 0
+            for _, k in ipairs(owned()) do
+                local lv = tonumber(D.lv and D.lv[k]) or 1
+                cap = math.max(cap, lv)
+                list[#list + 1] = { k = k, p = heroPower(k), role = roleOf(k), lv = lv }
+            end
+            -- new pulls only join once they're levelled enough (0 = straight away)
+            if S.SwapLevel > 0 then
+                local keep = {}
+                for _, e in ipairs(list) do if e.lv >= cap * S.SwapLevel / 100 or table.find(D.team or {}, e.k) then keep[#keep + 1] = e end end
+                list = keep
+            end
+            table.sort(list, function(a, b) return a.p > b.p end)
+            local team = {}
+            local function take(pred, n) for _, e in ipairs(list) do if #team < 4 and n > 0 and not table.find(team, e.k) and pred(e) then team[#team + 1] = e.k n = n - 1 end end end
+            if S.TeamMode:find("Meta") then
+                take(function(e) return e.role == "tank" or e.role == "balanced" end, 2)
+                take(function(e) return e.role == "healer" or e.role == "support" end, 1)
+                take(function(e) return e.role == "dps" end, 1)
+            end
+            take(function() return true end, 4)
+            return team
+        end
+        local function sameTeam(a, b) if #a ~= #b then return false end for _, k in ipairs(a) do if not table.find(b, k) then return false end end return true end
+        loop(20, function()
+            if not (S.BestTeam and D.owned) or not idle() then return end
+            local t = bestTeam()
+            if #t > 0 and not sameTeam(t, D.team or {}) then
+                fire("SetTeam", t)
+                local names = {}
+                for _, k in ipairs(t) do names[#names + 1] = nameOf(k) end
+                note("Team: " .. table.concat(names, ", "))
+            end
+        end)
+        local function levelTargets()
+            if S.LevelWho == "Team" then return table.clone(D.team or {}) end
+            return owned()
+        end
+        loop(4, function()
+            if not D.owned then return end
+            -- awaken / medals / dupes
+            for _, k in ipairs(levelTargets()) do
+                if S.Awaken and M(GM.Defs, "CanAwaken", D, k) == true then
+                    local req = M(GM.Defs, "AwakenReq", k)
+                    local gems = type(req) == "table" and tonumber(req.gems) or 0
+                    if canSpend(gems) and ok(call("Evolve", k)) then SES.spent = SES.spent + gems note("Awakened " .. nameOf(k)) task.wait(1) end
+                end
+                if S.Medals and not (D.evo and D.evo[k]) then
+                    local req = M(GM.Defs, "AwakenReq", k)
+                    if type(req) == "table" and req.medal and (D.medals and D.medals[k] or 0) < req.medal then
+                        local cost = tonumber(M(GM.Defs, "MedalCraftCost", k)) or math.huge
+                        if (D.ore or 0) - cost >= S.OreKeep and ok(call("Evolve", k, "craftmedal")) then note("Crafted a medal for " .. nameOf(k)) task.wait(0.6) end
+                    end
+                end
+            end
+            if S.Dupes then for k, n in pairs(D.dupes or {}) do if (tonumber(n) or 0) > 0 and ok(call("Level", "dupe", k)) then note("Applied a duplicate to " .. nameOf(k)) task.wait(0.6) end end end
+            -- xp scrolls
+            if not S.AutoLevel then return end
+            local list = levelTargets()
+            table.sort(list, function(a, b)
+                local la, lb = tonumber(D.lv and D.lv[a]) or 1, tonumber(D.lv and D.lv[b]) or 1
+                if S.LevelOrder == "Lowest first" then return la < lb end
+                return la > lb
+            end)
+            for _, k in ipairs(list) do
+                local lv, cap = M(GM.Defs, "LevelOf", D, k)
+                lv, cap = tonumber(lv) or 1, tonumber(cap) or 60
+                local goal = S.TargetLevel > 0 and math.min(S.TargetLevel, cap) or cap
+                if lv < goal then
+                    for _, sid in ipairs({"s", "m", "l"}) do
+                        local have = tonumber(D.scrolls and D.scrolls[sid]) or 0
+                        if have > S.ScrollKeep then
+                            if ok(call("Level", "scroll", k, sid, 1)) then return end -- one scroll per tick: levels re-read before the next
+                        end
+                    end
+                end
+            end
+        end)
+        loop(15, function() -- bond focus + skill points
+            if not D.owned then return end
+            if S.Bond then
+                local low, lk
+                for _, k in ipairs(D.team or {}) do local b = tonumber(D.bond and D.bond[k]) or 0 if not low or b < low then low, lk = b, k end end
+                if lk and D.bondFocus ~= lk then call("Bond", "focus", lk) D.bondFocus = lk end
+            end
+            if S.Skill and GM.SkillTree then
+                for _, k in ipairs(D.team or {}) do
+                    if (tonumber(M(GM.SkillTree, "Free", D, k)) or 0) > 0 then
+                        local tree = M(GM.SkillTree, "TreeOf", k)
+                        if type(tree) == "table" then
+                            local mine = type(D.skill) == "table" and D.skill[k] or {}
+                            local ord = {}
+                            for b = 1, #tree do ord[#ord + 1] = b end
+                            if S.SkillPath == "Balanced" then table.sort(ord, function(a, b2) return (tonumber(mine[a]) or 0) < (tonumber(mine[b2]) or 0) end) end
+                            for _, b in ipairs(ord) do
+                                local cur = tonumber(type(mine) == "table" and mine[b]) or 0
+                                local nodes = tree[b] and tree[b].nodes or {}
+                                if cur < #nodes and ok(call("Skill", "spend", k, b, {b = b, i = math.min(cur + 1, #nodes)})) then note("Skill point: " .. nameOf(k)) break end
+                            end
+                        end
+                    end
+                end
+            end
+        end)
+
+        -- ----- gear + crests -----
+        local function gearList()
+            local t = {}
+            for id, g in pairs(D.gear or {}) do if type(g) == "table" then t[#t + 1] = { id = id, g = g, r = tonumber(g.r) or 1, l = tonumber(g.l) or 0, worn = M(GM.Meta, "Wearer", D, id) } end end
+            return t
+        end
+        loop(8, function()
+            if not D.owned then return end
+            if S.EquipGear and idle() then -- best two pieces on the four fielded heroes only
+                local free = {}
+                for _, e in ipairs(gearList()) do if not e.worn or table.find(D.team or {}, e.worn) then free[#free + 1] = e end end
+                table.sort(free, function(a, b) if a.r ~= b.r then return a.r > b.r end return a.l > b.l end)
+                local used = {}
+                for _, k in ipairs(D.team or {}) do
+                    local cur = D.equip and D.equip[k] or {}
+                    for slot = 1, (GM.Meta and GM.Meta.GearSlots or 2) do
+                        local pick
+                        for _, e in ipairs(free) do if not used[e.id] and (not e.worn or e.worn == k) then pick = e break end end
+                        if pick then
+                            used[pick.id] = true
+                            if cur[slot] ~= pick.id then call("Gear", "equip", k, slot, pick.id) task.wait(0.4) end
+                        end
+                    end
+                end
+            end
+            if S.UpgradeGear then
+                for _, e in ipairs(gearList()) do
+                    if e.worn and e.r >= S.UpgradeMin and e.l < (GM.Meta and GM.Meta.GearMaxLevel or 5) then
+                        local cost = tonumber(M(GM.Meta, "UpgradeCost", e.g)) or math.huge
+                        if (D.ore or 0) - cost >= S.OreKeep and ok(call("Gear", "upgrade", e.id)) then note("Upgraded gear") return end
+                    end
+                end
+            end
+            if S.Reforge then
+                for _, e in ipairs(gearList()) do
+                    if e.worn and (tonumber(e.g.q or e.g.grade or 0) or 0) < S.ReforgeTier then
+                        if ok(call("Gear", "autoreforge", {e.id, S.ReforgeTier})) then note("Reforging gear") return end
+                    end
+                end
+            end
+            if S.Salvage then -- spare gear only: never worn, never above the rarity you set
+                local ids = {}
+                for _, e in ipairs(gearList()) do if not e.worn and e.r <= S.SalvageMax and e.l == 0 and not e.g.k then ids[#ids + 1] = e.id end end
+                if #ids > 0 and ok(call("Gear", "salvagemany", ids)) then note("Salvaged " .. #ids .. " gear") end
+            end
+            if S.Crests and (D.crestTokens or 0) > S.CrestKeep then
+                for _, k in ipairs(D.team or {}) do
+                    local c = type(D.crests) == "table" and D.crests[k]
+                    local r = type(c) == "table" and tonumber(c.r) or 0
+                    if r < S.CrestRarity then if ok(call("Crest", "auto", {k, S.CrestRarity})) then note("Rolling crests: " .. nameOf(k)) return end end
+                end
+            end
+        end)
+
+        -- ----- pets -----
+        loop(6, function()
+            if not D.owned then return end
+            if S.Hatch and (D.petEggs or 0) > S.EggKeep then
+                local n = math.min(S.HatchBatch, (D.petEggs or 0) - S.EggKeep)
+                if n > 0 and ok(call("Pet", "hatch", n)) then note("Hatched " .. n .. " egg" .. (n > 1 and "s" or "")) task.wait(1) end
+            end
+            if S.Beast and (D.beastEggs or 0) > 0 then if ok(call("Pet", "beast", 1)) then note("Hatched a beast egg") task.wait(1) end end
+            local bag = type(D.petBag) == "table" and D.petBag or {}
+            if S.EquipPet and #bag > 0 then
+                local list = {}
+                for i, p in ipairs(bag) do list[#list + 1] = { id = p.id or i, key = p.k or p.key } end
+                local best = M(GM.Pets, "Best", list)
+                if best and D.petId ~= best then call("Pet", "equip", best) note("Equipped the best pet") end
+            end
+            if S.Fuse then -- feed spare copies of a species into its best copy (shiny copies kept)
+                for i in ipairs(bag) do
+                    local fod = M(GM.Pets, "Fodder", D, i)
+                    if type(fod) == "table" then
+                        for _, j in ipairs(fod) do
+                            local p = bag[j]
+                            if p and not (S.KeepShiny and p.sh) and (p.id or j) ~= D.petId and ok(call("Pet", "fuse", i, j)) then note("Fused a pet") return end
+                        end
+                    end
+                end
+            end
+            if S.SellPets then -- keep N copies per species, never the equipped or shiny ones
+                local seen, sell = {}, {}
+                local sorted = {}
+                for i, p in ipairs(bag) do sorted[#sorted + 1] = { i = i, p = p } end
+                table.sort(sorted, function(a, b) return (tonumber(a.p.st) or 0) > (tonumber(b.p.st) or 0) end)
+                for _, e in ipairs(sorted) do
+                    local k = e.p.k or e.p.key
+                    seen[k] = (seen[k] or 0) + 1
+                    if seen[k] > S.KeepPets and not (S.KeepShiny and e.p.sh) and (e.p.id or e.i) ~= D.petId then sell[#sell + 1] = e.i end
+                end
+                if #sell > 0 and ok(call("Pet", "sellmany", sell)) then note("Sold " .. #sell .. " spare pets") end
+            end
+        end)
+
+        -- ----- ramen -----
+        local function mealOptions() local t = {} for _, m in ipairs(GM.Ramen and GM.Ramen.Meals or {}) do t[#t + 1] = m.name end if #t == 0 then t[1] = "(none yet)" end return t end
+        local function mealId() for _, m in ipairs(GM.Ramen and GM.Ramen.Meals or {}) do if m.name == S.Meal then return m.id end end end
+        loop(10, function()
+            if not D.owned then return end
+            local id = mealId()
+            if not id then return end
+            local have = tonumber(M(GM.Ramen, "Food", D, id)) or 0
+            if S.Cook and have < S.MealKeep then
+                local n = math.min(tonumber(M(GM.Ramen, "MaxCook", D, id)) or 0, S.MealKeep - have)
+                if n > 0 and ok(call("Ramen", "cook", id, n)) then note("Cooked " .. n .. "× " .. S.Meal) end
+            end
+            if S.Eat and have > 0 and not M(GM.Ramen, "Meal", D, now()) then
+                if ok(call("Ramen", "eat", id, false)) then note("Ate " .. S.Meal) end
+            end
+        end)
+
+        -- ----- guild + tavern -----
+        local function inGuild() return type(D.guild) == "string" and D.guild ~= "" end
+        local function csv(s) local t = {} for w in (s .. ","):gmatch("%s*([^,]-)%s*,") do if w ~= "" then t[w] = true end end return t end
+        local guildDay = -1
+        loop(30, function()
+            if not D.owned then return end
+            if S.JoinGuild and not inGuild() then
+                if S.GuildId ~= "" then call("Guild", "join", S.GuildId)
+                else
+                    local res = call("Guild", "browse")
+                    for _, g in ipairs(type(res) == "table" and (res.list or res.guilds) or {}) do
+                        if g.id and (g.open ~= false) and ok(call("Guild", "join", g.id)) then note("Joined a guild") break end
+                    end
+                end
+            end
+            if not inGuild() then return end
+            local today = math.floor(now() / 86400)
+            if S.GuildDaily and guildDay ~= today then
+                guildDay = today
+                call("Guild", "checkin")
+                if S.Donate > 0 and canSpend(S.Donate) and ok(call("Guild", "donate", S.Donate)) then SES.spent = SES.spent + S.Donate note("Donated " .. S.Donate .. " gems") end
+            end
+            if S.GuildClaims then
+                call("Guild", "claim")
+                for _, q in ipairs(GM.Guild and GM.Guild.Quests or {}) do call("Guild", "quest", q.id) end
+                for _, m in ipairs(GM.Guild and GM.Guild.Milestones or {}) do call("Guild", "milestone", m.id) end
+                call("Guild", "bossclaim")
+            end
+            if S.GuildShop and GM.TokenShop then
+                local want = csv(S.GuildShopItems)
+                local shop = GM.TokenShop.Shops and GM.TokenShop.Shops.guild
+                for _, it in ipairs(shop and shop.items or {}) do
+                    if want[it.id] and (tonumber(M(GM.TokenShop, "Coins", D, "guild")) or 0) - (tonumber(it.price) or 0) >= S.TokenKeep then call("TokenShop", "buy", "guild", it.id) end
+                end
+            end
+        end)
+        loop(20, function() -- tavern: collect finished parties, send eligible ones
+            if not (S.Tavern and D.owned and GM.Tavern) then return end
+            local Tv = GM.Tavern
+            local t0 = M(Tv, "Now") or now()
+            for _, r in ipairs(M(Tv, "Runs", D, t0) or {}) do
+                if type(r) == "table" and (tonumber(r.left) or 1) <= 0 then if ok(call("Tavern", "collect", r.slot)) then note("Tavern party back") end end
+            end
+            local day, re, done = M(Tv, "Today", D, t0)
+            local board = M(Tv, "Board", LP.UserId, day, re)
+            if type(board) ~= "table" then return end
+            local busy = {}
+            for _, k in ipairs(owned()) do if M(Tv, "IsAway", D, k, t0) then busy[k] = true end end
+            if S.ProtectTeam then for _, k in ipairs(D.team or {}) do busy[k] = true end end
+            for i, ms in ipairs(board) do
+                local idx = ms.idx or i
+                local sent = type(done) == "table" and table.find(done, idx)
+                local hours = tonumber(ms.hours or ms.h) or 0
+                if not sent and (hours == 0 or hours <= S.TavernMax) then
+                    local party = {}
+                    for _, rq in ipairs(ms.reqs or {}) do
+                        local need = tonumber(rq.n) or 1
+                        for _, k in ipairs(owned()) do
+                            if need > 0 and #party < (ms.size or 4) and not busy[k] and not table.find(party, k) and M(Tv, "Fits", rq, k) then party[#party + 1] = k need = need - 1 end
+                        end
+                    end
+                    for _, k in ipairs(owned()) do if #party < (ms.size or 4) and not busy[k] and not table.find(party, k) then party[#party + 1] = k end end
+                    local met = M(Tv, "Met", D, ms, party)
+                    if type(met) == "table" and met.all and met.full then
+                        if ok(call("Tavern", "send", idx, party)) then note("Tavern party sent") for _, k in ipairs(party) do busy[k] = true end end
+                    end
+                end
+            end
+        end)
+
+        -- ----- rewards -----
+        local codesDone = {}
+        loop(45, function()
+            if not D.owned then return end
+            if S.Claims then
+                local cl = M(GM.Meta, "Claimable", D) or {}
+                call("Claim", "all")
+                if cl.daily ~= false then call("Claim", "daily") end
+                call("Claim", "offline")
+                call("Claim", "bonus")
+                call("Claim", "group")
+                for _, m in ipairs(type(cl.missions) == "table" and cl.missions or {}) do if type(m) == "table" and m.id then call("Claim", "mission", m.id) end end
+                for _, m in ipairs(type(cl.milestones) == "table" and cl.milestones or {}) do if type(m) == "table" and m.id then call("Claim", "milestone", m.id) end end
+            end
+            if S.LootBags then
+                if (D.lootBags or 0) > 0 then call("Guild", "openbag") end
+                if (D.wbBags or 0) > 0 then call("WorldBoss", "openbag") end
+            end
+            for c in (S.Codes .. ","):gmatch("%s*([^,]-)%s*,") do
+                if c ~= "" and not codesDone[c] then codesDone[c] = true local r = call("Code", c) note("Code " .. c .. ": " .. (ok(r) and "redeemed" or tostring(r and r.msg or "failed"))) end
+            end
+            if S.ArenaShop and GM.TokenShop then
+                local want = csv(S.ArenaShopItems)
+                local shop = GM.TokenShop.Shops and GM.TokenShop.Shops.arena
+                for _, it in ipairs(shop and shop.items or {}) do if want[it.id] then call("TokenShop", "buy", "arena", it.id) end end
+            end
+            if S.Gifts then for _, gt in ipairs(type(D.giftTokens) == "table" and D.giftTokens or {}) do if type(gt) == "table" and gt.key then call("Gift", "voucher", gt.key) end end end
+            if S.Tutorial and (tonumber(D.tut) or 2) < 2 then call("Tutorial", "done") end
+        end)
+
+        -- ----- the game's own switches, kept in sync with the hub -----
+        local wrSet = false
+        loop(5, function()
+            if not D.opts then return end
+            if S.AutoSpecials and D.auto ~= true then fire("Setting", "auto", true) D.auto = true end
+            if S.SpeedPick ~= "Off" then applySpeed() end
+            local wr = math.floor(S.WaveReset)
+            if (wr > 0 or wrSet) and (tonumber(D.opts.waveReset) or 0) ~= wr then opt("waveReset", wr) wrSet = wr > 0 end -- 0 leaves your own in-game setting alone
+            if S.LowFx and (tonumber(D.opts.fx) or 2) ~= 0 then opt("fx", 0) end
+            if S.SkipAnim and D.opts.skipSummon ~= true then opt("skipSummon", true) end
+            if S.SecretFight and D.opts.sbAuto ~= true and not S.SecretPower then opt("sbAuto", true) end
+            if S.Rush and S.RushBank == 0 and D.opts.rushAuto ~= true then opt("rushAuto", true) end
+        end)
+
+        -- ----- extras backend: anti-AFK remote, reload after teleports, server tools, auto reconnect -----
+        conn(LP.Idled, function()
+            if not S.AntiAFK then return end
+            fire("Afk")
+            local VU = game:GetService("VirtualUser")
+            VU:CaptureController()
+            VU:ClickButton2(Vector2.new())
+        end)
+
+        local reloadQueued = false
+        local function queueReload()
+            if not S.ReloadTP or reloadQueued then return end
+            local q = queue_on_teleport or queueonteleport or (syn and syn.queue_on_teleport)
+            if not q then return end
+            local okG, genv = pcall(getgenv)
+            if okG and genv and genv.EggzyLoaderActive then return end -- an armed EggzyLoader already re-runs the hub
+            local loader = T3.findReloadLoader()
+            if not loader then return end
+            reloadQueued = true
+            pcall(q, 'if not game:IsLoaded() then game.Loaded:Wait() end task.wait(3)\n' .. loader)
+        end
+        queueReload()
+        if queue_on_teleport or queueonteleport then conn(LP.OnTeleport, function(st) if st == Enum.TeleportState.Started then reloadQueued = false queueReload() end end) end
+
+        local function hop(mode)
+            if mode == "rejoin" then notify("Server", "Rejoining…") pcall(TeleportService.TeleportToPlaceInstance, TeleportService, game.PlaceId, game.JobId, LP) return end
+            local max = Players.MaxPlayers
+            local lo = max <= 6 and 1 or 2
+            local hi = math.min(5, math.max(lo, math.floor(max / 2)))
+            local picks, cursor, reached = {}, nil, false
+            for _ = 1, 3 do
+                local okH, body = pcall(game.HttpGet, game, "https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=" .. (mode == "small" and "Asc" or "Desc") .. "&excludeFullGames=true&limit=100" .. (cursor and ("&cursor=" .. cursor) or ""))
+                local ok2, t = pcall(HttpService.JSONDecode, HttpService, okH and body or "")
+                if not (ok2 and type(t) == "table") then break end
+                reached = true
+                for _, sv in ipairs(t.data or {}) do
+                    local free = (sv.maxPlayers or 0) - (sv.playing or 0)
+                    if sv.id ~= game.JobId and free > 0 and (mode ~= "full" or (free >= lo and free <= hi)) then picks[#picks + 1] = sv end
+                end
+                cursor = t.nextPageCursor
+                if #picks > 0 or not cursor then break end
+            end
+            if not reached then notify("Server", "Couldn't look up servers on this executor.") if mode ~= "full" then pcall(TeleportService.Teleport, TeleportService, game.PlaceId, LP) end return end
+            if #picks == 0 then notify("Server", mode == "full" and "No server with very limited spots right now. Try again in a bit." or "No other server found right now.") return end
+            if mode == "small" then table.sort(picks, function(x, y) return (x.playing or 0) < (y.playing or 0) end) end
+            local pick = mode == "small" and picks[1] or picks[math.random(#picks)]
+            notify("Server", mode == "full" and "Joining a server with very limited spots…" or mode == "small" and "Joining a small server…" or "Joining another server…")
+            if not pcall(TeleportService.TeleportToPlaceInstance, TeleportService, game.PlaceId, pick.id, LP) then notify("Server", "Couldn't join that server, try again.") end
+        end
+
+        -- auto reconnect: after a connection loss or timeout, up to five delayed retries (5, 10, 20, 40, 60 s)
+        local RC = { pending = false, attempts = 0, nextAt = 0, exhausted = false, transferring = false, transferAt = 0, placeId = game.PlaceId, status = "idle" }
+        do
+            local names = { DisconnectConnectionLost = true, DisconnectTimeout = true, DisconnectReceivePacketError = true, DisconnectReceivePacketStreamError = true,
+                DisconnectSendPacketError = true, DisconnectRaknetErrors = true, DisconnectNoResponse = true, DisconnectTransportIoInternetError = true }
+            local codes = {}
+            pcall(function() for _, e in ipairs(Enum.ConnectionError:GetEnumItems()) do if names[e.Name] then codes[e.Value] = true end end end)
+            local function supported(code)
+                if typeof(code) == "EnumItem" then return names[code.Name] == true end
+                return codes[tonumber(code)] == true
+            end
+            local function getCode()
+                local okE, code = pcall(GuiService.GetErrorCode, GuiService)
+                if okE and code and (typeof(code) ~= "EnumItem" or code.Value ~= 0) and code ~= 0 then return code end
+                -- fallback for executors that cannot read the engine error code: the error prompt's own text
+                local prompt = game:GetService("CoreGui"):FindFirstChild("RobloxPromptGui")
+                prompt = prompt and prompt:FindFirstChild("promptOverlay")
+                prompt = prompt and prompt:FindFirstChild("ErrorPrompt")
+                if prompt and prompt.Visible then
+                    for _, d in ipairs(prompt:GetDescendants()) do
+                        if d:IsA("TextLabel") then
+                            local n = d.Text:match("[Ee]rror [Cc]ode:%s*(%d+)")
+                            if n then return tonumber(n) end
+                        end
+                    end
+                end
+                return 0
+            end
+            pcall(function() track(TeleportService.TeleportInitFailed:Connect(function(p) if p == LP and RC.pending then RC.transferring = false end end)) end)
+            pcall(function() track(LP.OnTeleport:Connect(function(state)
+                if RC.pending and (state == Enum.TeleportState.Started or state == Enum.TeleportState.InProgress) then
+                    RC.transferring = true RC.transferAt = os.clock()
+                elseif state == Enum.TeleportState.Failed then RC.transferring = false end
+            end)) end)
+            -- rejoin the experience's entry place, not a reserved run instance (public game metadata only)
+            task.spawn(function()
+                local okR, t = pcall(function() return HttpService:JSONDecode(game:HttpGet("https://games.roblox.com/v1/games?universeIds=" .. game.GameId)) end)
+                if okR and t.data and t.data[1] and t.data[1].id == game.GameId then
+                    local root = t.data[1].rootPlace
+                    if root and type(root.id) == "number" then RC.placeId = root.id end
+                end
+            end)
+            task.spawn(function()
+                while Alive do
+                    pcall(function()
+                        if not S.Reconnect then return end
+                        local okC, code = pcall(getCode)
+                        if not okC then RC.status = "disconnect detection unavailable on this executor" return end
+                        if not supported(code) then
+                            RC.pending, RC.attempts, RC.exhausted, RC.transferring = false, 0, false, false
+                            return
+                        end
+                        if RC.exhausted then return end
+                        local t = os.clock()
+                        if not RC.pending then RC.pending = true RC.nextAt = t + 5 RC.status = "connection lost, reconnecting in 5 s" notify("Reconnect", RC.status) end
+                        if RC.transferring and t - RC.transferAt < 45 then return end
+                        if t < RC.nextAt then return end
+                        RC.transferring = false
+                        RC.attempts = RC.attempts + 1
+                        RC.status = "reconnecting (" .. RC.attempts .. "/5)"
+                        RC.nextAt = t + math.min(60, 5 * 2 ^ RC.attempts)
+                        pcall(function() TeleportService:Teleport(RC.placeId, LP) end)
+                        if RC.attempts >= 5 then RC.exhausted = true RC.status = "reconnect attempts finished, rejoin manually" end
+                    end)
+                    task.wait(1)
+                end
+            end)
+        end
+
+        -- ===== menu =====
+        for _, c in ipairs(pPlay:GetChildren()) do if c:IsA("Frame") and c.Name == "Anime Pixel Legends" then c:Destroy() end end
+
+        local C = newCard(pPlay, "Status", 1)
+        local stMode, stPower, stGems, stSpent, stEggs, stFree = C.info("Mode", "-"), C.info("Power", "-"), C.info("Gems", "-"), C.info("Spent", "-"), C.info("Eggs / bags", "-"), C.info("Free summon", "-")
+        local stLog = C.note("Nothing done yet.")
+
+        C = newCard(pPlay, "Battle", 2)
+        C.toggle("Auto specials", "AutoSpecials", "Turns on the game's own auto specials.")
+        C.choice("Battle speed", "SpeedPick", speedOptions)
+        C.toggle("Auto gear abilities", "GearAb", "Taps gear abilities the moment they're ready.")
+        C.toggle("Reduce battle effects", "LowFx", "Sets the game's effects to the lowest level.")
+        C.number("Wave reset farm (0 = off)", "WaveReset", 0, 500, 5)
+        C.toggle("Pause every auto feature", "_paused", "Stops all loops until switched off.")
+
+        C = newCard(pPlay, "Mode queue", 3)
+        C.toggle("Run the mode queue", "Queue", "Starts every enabled mode when you're idle in infinite.")
+        C.input("Order", "Order", "WorldBoss,GuildBoss,...", function(t) notify("Queue", "Order: " .. t) end)
+        C.note("Names: WorldBoss, GuildBoss, BossRush, Raid, ElemRush, Arena, Dungeon, Story")
+
+        C = newCard(pPlay, "Story", 4)
+        C.choice("Auto story", "Story", {"Off", "Progress", "Repeat"})
+        C.choice("Difficulty", "StoryDiff", storyDiffOptions)
+        C.number("Repeat stage", "StoryStage", 1, (GM.Story and GM.Story.Count) or 65, 1)
+        C.number("Power gate (%)", "PowerGate", 0, 150, 5)
+
+        C = newCard(pPlay, "Defeats", 5)
+        C.toggle("Retry on defeat", "Retry")
+        C.number("Rest after losses in a row (0 = never)", "RestAfter", 0, 10, 1)
+        C.number("Rest for (minutes)", "RestMins", 1, 60, 1)
+        C.toggle("Use revive tokens", "Revive", "Only when a revive is offered.")
+        C.number("Keep revive tokens", "ReviveKeep", 0, 50, 1)
+        C.number("Revives per session", "ReviveMax", 1, 50, 1)
+
+        C = newCard(pBosses, "Raid", 1)
+        C.toggle("Auto solo raid", "Raid", "Needs the mode queue on.")
+        C.choice("Boss", "RaidBoss", function() local t = {"First unlocked"} for _, k in ipairs(GM.Raid and GM.Raid.List or {}) do t[#t + 1] = k end return t end)
+        C.choice("Difficulty", "RaidDiff", function() local t = {} for _, d in ipairs(GM.Raid and GM.Raid.Diffs or {}) do t[#t + 1] = d.name end if #t == 0 then t[1] = "NORMAL" end return t end)
+        C = newCard(pBosses, "Boss rush", 2)
+        C.toggle("Auto boss rush", "Rush", "Joins as soon as the cooldown ends.")
+        C.choice("Rush", "RushPick", function() local t = {"First"} for _, r in ipairs(GM.BossRush and GM.BossRush.Rushes or {}) do t[#t + 1] = r.name or r.id end return t end)
+        C.number("Bank after boss (0 = never)", "RushBank", 0, 20, 1)
+        C = newCard(pBosses, "Elemental rush", 3)
+        C.toggle("Auto elemental rush", "Elem")
+        C.choice("Boss", "ElemBoss", function() local t = {"Any"} for k, b in pairs(GM.ElemRush and GM.ElemRush.Bosses or {}) do t[#t + 1] = type(b) == "table" and b.name or tostring(k) end return t end)
+        C = newCard(pBosses, "Other bosses", 4)
+        C.toggle("Auto world boss", "WB", "Fights it whenever it's up.")
+        C.toggle("Auto guild boss", "GBoss", "Uses your daily tries and claims the loot.")
+        C.toggle("Auto fight secret bosses", "SecretFight")
+        C.toggle("Secret boss power check", "SecretPower", "Skips a secret boss stronger than your team.")
+        C = newCard(pBosses, "PvP + dungeon", 5)
+        C.toggle("Auto arena", "Arena", "Fights the weakest opponent offered.")
+        C.number("Max opponent power (% of yours)", "ArenaMax", 50, 200, 5)
+        C.toggle("Auto dungeon (solo)", "Dungeon", "Starts a solo run and takes the best floor reward.")
+        C.number("Dungeon difficulty", "DungeonDiff", 1, 5, 1)
+
+        C = newCard(pSummon, "Auto summon", 1)
+        C.toggle("Auto summon", "Summon", "Gems only. Paid summons are never used.")
+        C.choice("Banner", "Banner", bannerOptions)
+        C.choice("Summon tier", "Tier", tierOptions)
+        C.choice("Batch", "Batch", {1, 10, 50})
+        C.number("Keep at least (gems)", "GemReserve", 0, 1000000, 1000)
+        C.number("Summons per session (0 = no limit)", "SummonMax", 0, 5000, 10)
+        C.toggle("Stop after a new mythic", "StopMythic")
+        C.input("Stop when I own", "Want", "names, comma separated", function(t) notify("Summon", t ~= "" and ("Stops once you own: " .. t) or "No stop list") end)
+        C = newCard(pSummon, "Other", 2)
+        C.toggle("Auto free summon", "FreeSummon")
+        C.toggle("Skip summon animation", "SkipAnim")
+        C.number("Gem cap for all auto-spenders (0 = none)", "GemCap", 0, 5000000, 5000)
+        C.note("The gem cap counts summons, awakening and guild donations together.")
+
+        C = newCard(pHeroes, "Team", 1)
+        C.toggle("Auto best team", "BestTeam")
+        C.choice("Team style", "TeamMode", {"Meta (2 front, healer, damage)", "Strongest now"})
+        C.number("New pulls join at level % (0 = straight away)", "SwapLevel", 0, 100, 5)
+        C = newCard(pHeroes, "Levels", 2)
+        C.toggle("Auto level with scrolls", "AutoLevel")
+        C.choice("Who", "LevelWho", {"Team", "All owned"})
+        C.choice("Order", "LevelOrder", {"Lowest first", "Highest first"})
+        C.number("Target level (0 = max)", "TargetLevel", 0, 80, 1)
+        C.number("Keep scrolls of each size", "ScrollKeep", 0, 100, 1)
+        C = newCard(pHeroes, "Growth", 3)
+        C.toggle("Auto awaken", "Awaken")
+        C.toggle("Auto craft medals", "Medals", "Spends ore on medals heroes need to awaken.")
+        C.toggle("Auto apply duplicates", "Dupes")
+        C.toggle("Auto bond focus", "Bond", "Focuses bond xp on the team member with the lowest bond.")
+        C.toggle("Auto skill points", "Skill")
+        C.choice("Skill path", "SkillPath", {"Branch 1 first", "Balanced"})
+        C = newCard(pHeroes, "Gear", 4)
+        C.toggle("Auto equip best gear", "EquipGear", "Best two pieces on your four fielded heroes only.")
+        C.toggle("Auto upgrade worn gear", "UpgradeGear")
+        C.number("Upgrade from rarity (1 = common)", "UpgradeMin", 1, 6, 1)
+        C.toggle("Auto reforge worn gear", "Reforge", "Uses the game's auto reforge up to the grade you pick.")
+        C.number("Reforge target grade", "ReforgeTier", 1, 6, 1)
+        C.number("Keep ore", "OreKeep", 0, 100000, 100)
+        C.toggle("Auto salvage spares", "Salvage", "Never touches worn, upgraded or locked gear.")
+        C.number("Salvage up to rarity (1 = common)", "SalvageMax", 1, 6, 1)
+        C = newCard(pHeroes, "Crests", 5)
+        C.toggle("Auto roll crests", "Crests", "The game's auto roll on each team member until the rarity you pick.")
+        C.number("Target crest rarity", "CrestRarity", 1, 6, 1)
+        C.number("Keep crest tokens", "CrestKeep", 0, 10000, 10)
+
+        C = newCard(pPets, "Eggs", 1)
+        C.toggle("Auto hatch eggs", "Hatch")
+        C.number("Hatch per go", "HatchBatch", 1, 50, 1)
+        C.number("Keep eggs", "EggKeep", 0, 500, 1)
+        C.toggle("Auto hatch beast eggs", "Beast")
+        C = newCard(pPets, "Pets", 2)
+        C.toggle("Auto equip best pet", "EquipPet")
+        C.toggle("Auto fuse spare copies", "Fuse")
+        C.toggle("Auto sell extra pets", "SellPets")
+        C.number("Keep copies per species", "KeepPets", 1, 10, 1)
+        C.toggle("Protect shiny pets", "KeepShiny")
+        C = newCard(pPets, "Ramen", 3)
+        C.choice("Meal", "Meal", mealOptions)
+        C.toggle("Auto cook", "Cook")
+        C.number("Keep cooked", "MealKeep", 1, 20, 1)
+        C.toggle("Auto eat", "Eat", "Eats when no meal buff is running.")
+
+        C = newCard(pMore, "Guild", 1)
+        C.toggle("Auto join a guild", "JoinGuild", "Joins your preferred guild, or the first open one.")
+        C.input("Preferred guild ID", "GuildId", "guild id + Enter")
+        C.toggle("Daily check-in + donation", "GuildDaily")
+        C.choice("Daily donation", "Donate", {0, 1000, 10000, 100000})
+        C.toggle("Auto claim guild rewards", "GuildClaims", "Quests, milestones, the chest and boss loot.")
+        C.toggle("Auto guild shop", "GuildShop")
+        C.input("Guild shop items", "GuildShopItems", "item ids, comma separated")
+        C.number("Keep guild tokens", "TokenKeep", 0, 10000, 10)
+        C = newCard(pMore, "Tavern", 2)
+        C.toggle("Auto tavern quests", "Tavern", "Sends eligible parties and collects them when they're back.")
+        C.number("Longest quest (hours)", "TavernMax", 1, 48, 1)
+        C.toggle("Keep my team home", "ProtectTeam")
+        C = newCard(pMore, "Rewards", 3)
+        C.toggle("Auto claim rewards", "Claims", "Daily, missions, milestones, index, offline, bonus, group.")
+        C.toggle("Auto open loot bags", "LootBags")
+        C.toggle("Auto claim gifts", "Gifts")
+        C.toggle("Finish the tutorial", "Tutorial")
+        C.input("Codes", "Codes", "code1, code2 + Enter", function() notify("Codes", "Redeeming…") end)
+        C.toggle("Auto arena shop", "ArenaShop")
+        C.input("Arena shop items", "ArenaShopItems", "item ids, comma separated")
+        C = newCard(pMore, "Extras", 4)
+        C.toggle("Anti-AFK (game remote)", "AntiAFK", "Also sends the game's own Afk remote when Roblox idles you.")
+        C.toggle("Notifications", "Notify")
+        C.toggle("Reload the hub after teleports", "ReloadTP", "Needs the hub's reload source (EggzyHubSolo.lua sets it).", function(v)
+            if v then queueReload() elseif clear_teleport_queue then pcall(clear_teleport_queue) reloadQueued = false end
+        end)
+        C.toggle("Auto reconnect", "Reconnect", "Five delayed retries after a connection loss. May return to the lobby.")
+        local rcInfo = C.info("Reconnect status", "idle")
+        C.button("Stop every auto feature", function()
+            local keep = { Notify = true, AntiAFK = true, ReloadTP = true, Reconnect = true, KeepShiny = true, ProtectTeam = true, StopMythic = true, SecretPower = true, Retry = true }
+            for k, v in pairs(S) do if type(v) == "boolean" and not keep[k] then S[k] = false end end
+            S.Story = "Off"
+            save()
+            notify("Anime Pixel Legends", "Every auto feature is off")
+        end)
+        C = newCard(pMore, "Server", 5)
+        C.button("Rejoin", function() hop("rejoin") end)
+        C.button("Server hop", function() hop("any") end)
+        C.button("Join a small server", function() hop("small") end)
+        C.button("Join a full server (very few spots left)", function() hop("full") end)
+        C.input("Join by server ID", "_jobId", "Job ID + Enter", function(t)
+            if #t > 10 then pcall(TeleportService.TeleportToPlaceInstance, TeleportService, game.PlaceId, t, LP) end
+        end)
+        C.button("Copy this server's ID", function() if setclipboard then setclipboard(game.JobId) notify("Server", "Copied") end end)
+
+        -- ----- live status -----
+        local MODE_NAME = { infinite = "Infinite", story = "Story", raid = "Raid", gboss = "Guild boss", erush = "Elemental rush", duel = "Duel", rush = "Boss rush", dg = "Dungeon", arena = "Arena", wb = "World boss", sb = "Secret boss", secret = "Secret boss" }
+        local function fmt(n) n = tonumber(n) or 0 if n >= 1e6 then return string.format("%.1fM", n / 1e6) elseif n >= 1e3 then return string.format("%.1fK", n / 1e3) end return tostring(math.floor(n)) end
+        task.spawn(function()
+            while Alive do
+                pcall(function()
+                    if SES.gems0 == nil and D.gems then SES.gems0 = D.gems end
+                    local st = B.st or {}
+                    local wave = st.wave or st.w or st.stage
+                    local free = tonumber(M(GM.Defs, "FreeLeft", D, now())) or 0
+                    stMode.Text = (MODE_NAME[B.mode] or B.mode) .. (wave and (" · wave " .. tostring(wave)) or "") .. " · " .. math.floor(os.clock() - B.since) .. "s" .. (S._paused and " · paused" or "")
+                    stPower.Text = fmt(power()) .. " · team " .. #(D.team or {}) .. " · heroes " .. #owned()
+                    stGems.Text = string.format("%s (%s%s)", fmt(D.gems), (D.gems or 0) >= (SES.gems0 or 0) and "+" or "-", fmt(math.abs((D.gems or 0) - (SES.gems0 or 0))))
+                    stSpent.Text = string.format("%s · summons %d · revives %d", fmt(SES.spent), SES.summons, SES.revives)
+                    stEggs.Text = string.format("%d · %d", tonumber(D.petEggs) or 0, (tonumber(D.lootBags) or 0) + (tonumber(D.wbBags) or 0))
+                    stFree.Text = free > 0 and "ready" or "used"
+                    rcInfo.Text = RC.status
+                    local q = {}
+                    for n, v in pairs(B.last) do q[#q + 1] = "<b>" .. n .. "</b>  " .. tostring(v) end
+                    stLog((#SES.log > 0 and table.concat(SES.log, "\n") or "Nothing done yet.") .. (#q > 0 and ("\n\n" .. table.concat(q, "\n")) or ""))
+                end)
+                task.wait(1)
+            end
+        end)
+        notify("Anime Pixel Legends", "Loaded")
+    end)
 end)()
 
 -- ===================== UNIVERSAL (any game with no dedicated page) =====================
