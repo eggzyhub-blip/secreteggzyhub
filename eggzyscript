@@ -16,9 +16,15 @@ local okVim, VIM = pcall(game.GetService, game, "VirtualInputManager")
 -- A second run used to leave the first copy alive next to the new one (two sets of loops, and the old copy's X-Ray kept applying). Unload the old copy first.
 do
     local okOld, oldUnload = pcall(function() return getgenv().EggzyHubUnload end)
+    local okJob, oldJob = pcall(function() return getgenv().EggzyHubJobId end)
     if okOld and type(oldUnload) == "function" then
-        pcall(oldUnload)
-        task.wait(0.3)
+        if okJob and oldJob == game.JobId then
+            pcall(oldUnload)
+            task.wait(0.3)
+        else
+            -- the old copy belongs to a server that is gone (its instances, connections and hooks are dead): running its unload against the new server crashed some executors on the second server, so it is only dropped
+            pcall(function() getgenv().EggzyHubUnload = nil end)
+        end
     end
 end
 
@@ -106,7 +112,7 @@ local Config = {
     BuildNote = "v1.7.350-anticheat-evasion",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 407 },
+    Version = { Tweaks = 416 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -349,6 +355,11 @@ Config.AntiTamper = {
     IntervalMin = 0.2, -- seconds between scans, randomised between Min and Max
     IntervalMax = 0.4,
     Message     = "Eggzy Hub: tampering detected.",
+    DisableOn = {},          -- executors where the whole anti-tamper block is off: no hooks, no scans
+    LightOn = { "xeno" },    -- executors (matched against identifyexecutor(), case-insensitive) that get only the scans: no hooks, no T1 console check, no cursor override
+    SkipT1On = { "xeno" }, -- executor names (case-insensitive, matched against identifyexecutor()) on which the T1 console check is skipped
+    ConsoleGrace = 15, -- seconds after load during which new executor MessageOut listeners are still treated as the executor's own console
+    IgnoreOwnConsole = true, -- true: MessageOut listeners that exist when the hub loads (the executor's own console) are not flagged as T1; only ones added afterwards are
 }
 do
     local bl = Config.Blacklist
@@ -420,7 +431,29 @@ local Alive = true
 do
     local cfg = Config.AntiTamper
     -- getgenv().EggzySafe = true before loading skips the anti-tamper hooks and the cursor override, to bisect an input problem in a game
-    if cfg.Enabled and not (getgenv and getgenv().EggzySafe) then
+    -- executors listed in DisableOn get no anti-tamper at all (no hooks, no scans): hookfunction / hookmetamethod on the game's namecall are the usual suspects for executor crashes
+    -- executors listed in LightOn get a light version: the scans (T2, T5) still run, but no hook is installed, and the T1 console check and the cursor override are off
+    local disabledHere, lightHere = false, false
+    do
+        local okN, exName = pcall(function() return identifyexecutor and identifyexecutor() end)
+        local lname = okN and type(exName) == "string" and exName:lower() or ""
+        for _, n in ipairs(cfg.DisableOn or {}) do
+            if lname:find(n:lower(), 1, true) then disabledHere = true end
+        end
+        for _, n in ipairs(cfg.LightOn or {}) do
+            if lname:find(n:lower(), 1, true) then lightHere = true end
+        end
+        local mode = disabledHere and "OFF" or (lightHere and "LIGHT" or "FULL")
+        warn("[EggzyTamper] executor name: '" .. lname .. "' -> anti-tamper " .. mode)
+        -- Xeno has no console to read: the same information as a Roblox notification
+        task.delay(3, function()
+            pcall(function()
+                game:GetService("StarterGui"):SetCore("SendNotification", { Title = "Eggzy", Text = "executor: '" .. lname .. "'  anti-tamper: " .. mode, Duration = 8 })
+            end)
+        end)
+        pcall(function() getgenv().EggzyNoCursor = (disabledHere or lightHere) end) -- these executors also skip the cursor override (set on every load, so it never carries over to another executor)
+    end
+    if cfg.Enabled and not disabledHere and not (getgenv and getgenv().EggzySafe) then
         local LogService = game:GetService("LogService")
         local listConnections = getconnections or get_signal_cons
         local isExecutorFn = isexecutorclosure or isourclosure or checkclosure
@@ -465,14 +498,39 @@ do
             end)
         end
 
+        -- executor listeners already on MessageOut before the hub loaded are the executor's own console (Xeno, Wave and others show output that way), not a tamper
+        local ownConsole = {}
+        if cfg.IgnoreOwnConsole ~= false and listConnections and isExecutorFn then
+            pcall(function()
+                for _, c in ipairs(listConnections(LogService.MessageOut)) do
+                    local fn = c.Function
+                    if type(fn) == "function" then ownConsole[fn] = true end
+                end
+            end)
+        end
+        local loadedAt = os.clock()
+        -- executors whose own console listens on MessageOut: the T1 check is skipped there (it would only ever see the executor itself)
+        local skipT1 = lightHere
+        do
+            local okN, exName = pcall(function() return identifyexecutor and identifyexecutor() end)
+            local lname = okN and type(exName) == "string" and exName:lower() or ""
+            for _, n in ipairs(cfg.SkipT1On or {}) do
+                if lname:find(n:lower(), 1, true) then skipT1 = true end
+            end
+            if lname ~= "" then rawWarn("[EggzyTamper] executor: " .. lname .. (skipT1 and " (T1 check skipped)" or "")) end
+        end
         local function scan()
-            if listConnections and isExecutorFn then
+            local inGrace = os.clock() - loadedAt < (cfg.ConsoleGrace or 15)
+            if listConnections and isExecutorFn and not skipT1 then
                 local ok, list = pcall(listConnections, LogService.MessageOut)
                 if ok and type(list) == "table" then
                     for _, c in ipairs(list) do
                         local okF, foreign = pcall(function()
                             local fn = c.Function
-                            return type(fn) == "function" and isExecutorFn(fn) == true
+                            if type(fn) ~= "function" or ownConsole[fn] then return false end
+                            if isExecutorFn(fn) ~= true then return false end
+                            if inGrace and cfg.IgnoreOwnConsole ~= false then ownConsole[fn] = true return false end -- the executor's console can attach a moment after load
+                            return true
                         end)
                         if okF and foreign then return "T1" end
                     end
@@ -513,7 +571,7 @@ do
         end
 
         local trapDirect, trapNamecall = false, false
-        if fromExecutor and wrap and hookFn then
+        if fromExecutor and wrap and hookFn and not lightHere then
             trapDirect = pcall(function()
                 local target = LogService.GetLogHistory
                 local old
@@ -528,7 +586,7 @@ do
                 historyVerifiable = ok and hooked == true
             end
         end
-        if fromExecutor and wrap and hookMeta and methodName then
+        if fromExecutor and wrap and hookMeta and methodName and not lightHere then
             -- stays installed after unload as a pass-through: later hooks (MM2 Silent Aim) may be chained on top of it
             trapNamecall = pcall(function()
                 local old
@@ -31992,7 +32050,7 @@ function T3.cursorStop()
     end
 end
 
-if not (getgenv and getgenv().EggzySafe) then
+if not (getgenv and (getgenv().EggzySafe or getgenv().EggzyNoCursor)) then
     local C = Config.Cursor
     local cg = Instance.new("ScreenGui")
     cg.Name = "EggzyCursor"
@@ -33479,7 +33537,7 @@ T3.unloadHub = function()
     print("[EggzyHub] Unloaded completely.")
 end
 closeBtn.MouseButton1Click:Connect(T3.unloadHub)
-pcall(function() getgenv().EggzyHubUnload = T3.unloadHub end)
+pcall(function() getgenv().EggzyHubUnload = T3.unloadHub; getgenv().EggzyHubJobId = game.JobId end)
 
 -- ===================== RELL COINS FARM =====================
 -- Toggle on the Misc page, under Teleport to Player. One round = go into a private open-world server, join a village, become kage, then wait until your Rell Coins amount goes up; when it does,
