@@ -106,7 +106,7 @@ local Config = {
     BuildNote = "v1.7.350-anticheat-evasion",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 406 },
+    Version = { Tweaks = 407 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -14261,7 +14261,6 @@ end)()
     local cardMisc, bodyMisc = createCard(colLeft, "Misc", 3)
     createToggle(bodyMisc, "Anti AFK", 1, function() return S.antiAfk end, setAntiAfk)
     createToggle(bodyMisc, "Infinite Jump", 2, function() return State.InfiniteJump end, function(v) State.InfiniteJump = v end)
-    createToggle(bodyMisc, "Quick Interact", 3, function() return S.quick end, setQuick)
 
     local cardPerf, bodyPerf = createCard(colLeft, "Performance", 4)
     createToggle(bodyPerf, "Hide Players", 1, function() return S.hide end, setHide)
@@ -23611,14 +23610,6 @@ v41:Toggle({
     end
 end
 })
-v41:Toggle({
-    Title = "Quick Interact",
-    Value = false,
-    Flag = "QuickInteract",
-    Callback = function(a0)
-    EggzyHub.Functions.SetQuickInteract(a0)
-end
-})
 v44 = v38:Section({Title = "Performance", Icon = "cpu", Box = true, Opened = true})
 v44:Toggle({
     Title = "Hide Players",
@@ -24711,7 +24702,6 @@ local EggzyLib = (function()
                     table.clear(promptBackup)
                 end
             end
-            misc:Toggle({ Title = "Quick Interact", Value = false, Flag = "QuickInteract", Callback = setQuick })
             onStop(function() setQuick(false) end)
 
             -- Performance
