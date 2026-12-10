@@ -200,7 +200,7 @@ local Config = {
     BuildNote = "v1.7.350-anticheat-evasion",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 441 },
+    Version = { Tweaks = 446 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -32436,7 +32436,7 @@ end)()
         ESP = false, Box = false, CornerBox = false, Names = false, Distance = false, HealthBar = false, Skeleton = false,
         Tracer = false, TracerTop = false, HeadDot = false, Arrow = false, OffArrows = false, SkelCull = 300, ESPRange = 500,
         Chams = false, ChamsSolid = false, RainbowChams = false,
-        RainbowESP = false, RainbowHealth = false, ColR = 255, ColG = 70, ColB = 70, TeamCheck = false,
+        RainbowESP = false, RainbowHealth = false, ColR = 255, ColG = 70, ColB = 70, TeamCheck = true, ESPTeammates = true, Teammates = "", MarkKey = "G", FriendsMates = false,
         Crosshair = false, FpsCounter = false, AntiShake = false,
         XhairOn = false, XhairPreset = "03 Classic - Cyan", XhairCustom = false, XhairR = 255, XhairG = 255, XhairB = 255, XhairScale = 1, XhairThick = 2, XhairOpacity = 100, XhairOutline = true,
         ThirdPerson = false, TPDistance = 12, Zoom = false, ZoomFov = 70, Stretch = false, StretchAmt = 0.67,
@@ -32452,7 +32452,7 @@ end)()
         Freeze = false, AntiFling = false, AntiVoid = false, RainbowPlayer = false, BigHead = false, Headless = false, LocalInvisible = false,
         SkyId = "", SkyCubeId = "", CubeSize = 2048,
         -- config
-        ESPFps = 60, Notify = true, CfgVer = 6,
+        ESPFps = 60, Notify = true, CfgVer = 7,
     }
     local CFG = "EggzyUniversalTools.json"
     local DEFAULTS = {}
@@ -32462,11 +32462,12 @@ end)()
         for k, v in pairs(t) do if S[k] ~= nil and type(v) == type(S[k]) then S[k] = v end end
         if t.CfgVer ~= DEFAULTS.CfgVer then -- older saves carried the first aimbot defaults, which were too tight to ever find a target
             S.AimRange, S.FovRadius, S.Smooth, S.Snap = DEFAULTS.AimRange, DEFAULTS.FovRadius, DEFAULTS.Smooth, DEFAULTS.Snap
+            S.TeamCheck = true
             S.CfgVer = DEFAULTS.CfgVer
         end
     end)
     pcall(function()
-        for _, k in ipairs({ "WeaponSize", "Spin", "AutoClick", "FovChanger", "Freeze", "AntiFling", "AntiVoid", "RainbowPlayer", "BigHead", "Headless", "LocalInvisible" }) do S[k] = false end
+        for _, k in ipairs({ "WeaponSize", "Spin", "AutoClick", "FovChanger", "Freeze", "AntiFling", "AntiVoid", "RainbowPlayer", "BigHead", "Headless", "LocalInvisible", "Names", "Distance", "HealthBar" }) do S[k] = false end
         S.CharSize, S.HipHeight = 1, 2
         S.Snap, S.SilentAim, S.LockTarget, S.AimMethod = false, false, false, "Auto"
     end)
@@ -32809,8 +32810,9 @@ end)()
         local h = c and c:FindFirstChildOfClass("Humanoid")
         return h ~= nil and h.Health > 0, c, h
     end
+    local F -- assigned below; declared here because sameTeam needs it and runs later
     local function sameTeam(p)
-        return S.TeamCheck and p.Team ~= nil and p.Team == LP.Team
+        return F.isTeammate ~= nil and F.isTeammate(p)
     end
     local function clamp(v, a, b) if v < a then return a end if v > b then return b end return v end
     local function click()
@@ -32825,7 +32827,7 @@ end)()
     local function espColor() return S.RainbowESP and rainbow(0.3) or Color3.fromRGB(S.ColR, S.ColG, S.ColB) end
 
     -- state shared by the features below (one table keeps this function under the local-variable limit)
-    local F = {
+    F = {
         cur = nil,
         origWalk = nil, origJump = nil, origGravity = Workspace.Gravity, gravityTouched = false,
         lighting = nil, atmos = {}, noclip = {}, lastCF = nil, deathCF = nil, spawnCF = nil,
@@ -33546,6 +33548,7 @@ end)()
                             local sv, on = c3:WorldToViewportPoint(part.Position)
                             if on and sv.Z > 0 and visibleTo(c3, part) then
                                 F.lastTrigger = now
+                                F.lastTrig = { p = p, t = now }
                                 task.spawn(click)
                                 return
                             end
@@ -33559,8 +33562,9 @@ end)()
     local function aimActiveNow() return S.Aimbot and not (main.Visible and gui.Enabled) and UserInputService:GetFocusedTextBox() == nil end
     local function aimDiag(c3)
         local m = UserInputService:GetMouseLocation()
-        local n, a, r, f = 0, 0, 0, 0
+        local n, a, r, f, mates = 0, 0, 0, 0, 0
         for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LP and sameTeam(p) then mates = mates + 1 end
             if p ~= LP and not sameTeam(p) then
                 n = n + 1
                 local ok, ch = alive(p)
@@ -33575,8 +33579,9 @@ end)()
                 end
             end
         end
-        return string.format("%s | %s | players %d, alive %d, in range %d, in circle %d | target %s",
-            S.Aimbot and "AIMBOT ON" or ("AIMBOT OFF (press " .. S.AimKey .. ")"), S.Aimbot and (F.cur and "locking" or "no target") or "idle", n, a, r, f, F.cur and F.cur.Name or "none")
+        local state = S.Aimbot and ((main.Visible and gui.Enabled) and "paused (hub open)" or (F.cur and "locking" or "no target")) or "idle"
+        return string.format("%s | %s | enemies %d, alive %d, in range %d, in circle %d, teammates skipped %d | target %s",
+            S.Aimbot and "AIMBOT ON" or ("AIMBOT OFF (press " .. S.AimKey .. ")"), state, n, a, r, f, mates, F.cur and F.cur.Name or "none")
     end
     -- Mouse method: moves the real mouse so the game's own camera does the turning (works where a custom camera ignores Camera.CFrame).
     -- It learns how many screen pixels one mouse unit moves the view, so it needs no hand calibration.
@@ -34638,6 +34643,262 @@ end)()
         apply()
     end)()
 
+    -- ===== TEAMMATES + MM2-STYLE ESP =====
+    -- Teammate detection tries, in order: the Roblox Team service, then Player/Character attributes named like a team (ASSUMPTION: Rivals' own team data was not captured, the attribute names below are guesses),
+    -- then the manual name list in the ESP card. "Team source" in the ESP card shows which rule answered; "Copy team info" dumps what the game exposes so the real field can be added.
+    ;(function()
+        local TEAM_ATTRS = { "Team", "TeamId", "TeamName", "TeamColor", "Squad", "Party", "Side" }
+        local cache = {}
+        F.teamSource = "not checked yet"
+        local function manualHit(p)
+            local list = S.Teammates
+            if type(list) ~= "string" or list == "" then return false end
+            local n, d = string.lower(p.Name), string.lower(p.DisplayName)
+            for w in string.gmatch(string.lower(list), "[^,;%s]+") do
+                if w == n or w == d then return true end
+            end
+            return false
+        end
+        -- Auto detect: look at everything the game exposes per player (Team service, every Player attribute, every Character attribute) and keep the field that splits the
+        -- lobby into teams: 2 to 4 groups of (almost) equal size, with at least one other player in your own group. Fields named like team/squad/party/side/group win ties.
+        -- Nothing here is Rivals-specific, because Rivals' real team field was not captured; "Team source" in the ESP card shows what was picked.
+        local mode, modeAt, modeGoodAt = nil, -1, -100
+        local function refresh(now)
+            modeAt = now
+            local all = Players:GetPlayers()
+            local cands, seen = {}, {}
+            local function add(name, get, prio) cands[#cands + 1] = { name = name, get = get, prio = prio } end
+            add("Team service", function(q) return q.Team and q.Team.Name or nil end, 200)
+            local function collect(inst, kind)
+                local ok, a = pcall(function() return inst:GetAttributes() end)
+                if not (ok and a) then return end
+                for k in pairs(a) do
+                    local key = kind .. tostring(k)
+                    if not seen[key] then
+                        seen[key] = true
+                        local lk = string.lower(tostring(k))
+                        local prio = (string.find(lk, "team") or string.find(lk, "squad") or string.find(lk, "party") or string.find(lk, "side") or string.find(lk, "group")) and 100 or 10
+                        if kind == "player attribute " then
+                            add(key, function(q) local v = q:GetAttribute(k) return v ~= nil and tostring(v) or nil end, prio)
+                        else
+                            add(key, function(q) local c = q.Character local v = c and c:GetAttribute(k) return v ~= nil and tostring(v) or nil end, prio)
+                        end
+                    end
+                end
+            end
+            for _, o in ipairs(all) do
+                collect(o, "player attribute ")
+                if o.Character then collect(o.Character, "character attribute ") end
+            end
+            local best, bestScore
+            if #all >= 3 then
+                for _, c in ipairs(cands) do
+                    local groups, ok = {}, true
+                    for _, o in ipairs(all) do
+                        local v = c.get(o)
+                        if v == nil then ok = false break end
+                        groups[v] = (groups[v] or 0) + 1
+                    end
+                    if ok then
+                        local n, mn, mx = 0, math.huge, 0
+                        for _, cnt in pairs(groups) do n = n + 1 mn = math.min(mn, cnt) mx = math.max(mx, cnt) end
+                        local mine = groups[c.get(LP)]
+                        if n >= 2 and n <= 4 and mine and mine >= 2 and mx - mn <= 1 and (mx == mn or c.prio >= 100) then
+                            local score = c.prio + (mx == mn and 5 or 0)
+                            if not bestScore or score > bestScore then best, bestScore = c, score end
+                        end
+                    end
+                end
+            end
+            if best then
+                mode, modeGoodAt = { get = best.get, name = best.name }, now
+                F.teamSource = best.name .. (best.prio >= 100 and " (auto)" or " (auto guess: field has no team-like name)")
+            elseif mode and now - modeGoodAt < 5 then
+                -- a teammate may be mid-respawn for a moment: keep the last answer for a few seconds
+            else
+                mode = nil
+                F.teamSource = "none found: everyone counts as an enemy (press the mark key on a teammate)"
+            end
+        end
+        F.marked, F.lastTrig = {}, nil
+        local friends = {}
+        F.isTeammate = function(p)
+            if F.marked[p] then return true end
+            if S.FriendsMates then
+                local fr = friends[p.UserId]
+                if fr == nil then
+                    friends[p.UserId] = false
+                    task.spawn(function()
+                        local ok, r = pcall(function() return LP:IsFriendsWith(p.UserId) end)
+                        friends[p.UserId] = ok and r == true
+                    end)
+                elseif fr then
+                    return true
+                end
+            end
+            local now = os.clock()
+            if now - modeAt > 0.4 then refresh(now) end
+            local v = false
+            if mode then
+                local a, b = mode.get(p), mode.get(LP)
+                v = a ~= nil and a == b
+            end
+            if not v and manualHit(p) then v = true end
+            return v
+        end
+        -- Mark key: marks whoever the aimbot is locked on, else whoever the trigger bot just shot at, else the player closest to your crosshair, as a teammate (press again to unmark)
+        F.markMate = function()
+            local target = F.cur
+            if not target and F.lastTrig and os.clock() - F.lastTrig.t < 1.5 then target = F.lastTrig.p end
+            if not target then
+                local c3 = workspace.CurrentCamera
+                local best, bestDot = nil, 0.94
+                if c3 then
+                    for _, o in ipairs(Players:GetPlayers()) do
+                        local hrp = o ~= LP and o.Character and o.Character:FindFirstChild("HumanoidRootPart")
+                        if hrp then
+                            local dir = (hrp.Position - c3.CFrame.Position)
+                            if dir.Magnitude > 0.5 then
+                                local d = dir.Unit:Dot(c3.CFrame.LookVector)
+                                if d > bestDot then best, bestDot = o, d end
+                            end
+                        end
+                    end
+                end
+                target = best
+            end
+            if not target then notify("Teammate", "No player near your crosshair to mark.") return end
+            F.marked[target] = not F.marked[target] or nil
+            F.cur = nil
+            notify("Teammate", target.Name .. (F.marked[target] and " marked as teammate (green, ignored)" or " unmarked"))
+        end
+        conn(UserInputService.InputBegan, function(input, gpe)
+            if gpe or not Alive then return end
+            local ok, kc = pcall(function() return Enum.KeyCode[tostring(S.MarkKey)] end)
+            if ok and kc and input.KeyCode == kc then F.markMate() end
+        end)
+        F.teamDump = function()
+            local lines = {}
+            local function attrs(inst)
+                local t = {}
+                local ok, a = pcall(function() return inst:GetAttributes() end)
+                if ok and a then for k, val in pairs(a) do t[#t + 1] = tostring(k) .. "=" .. tostring(val) end end
+                table.sort(t)
+                return table.concat(t, ", ")
+            end
+            lines[#lines + 1] = "PlaceId " .. tostring(game.PlaceId) .. ", GameId " .. tostring(game.GameId)
+            local function who(p)
+                return string.format("%s | Team=%s | TeamColor=%s | player attrs: %s | character attrs: %s", p.Name, tostring(p.Team and p.Team.Name), tostring(p.TeamColor),
+                    attrs(p), p.Character and attrs(p.Character) or "no character")
+            end
+            lines[#lines + 1] = "ME " .. who(LP)
+            for _, p in ipairs(Players:GetPlayers()) do
+                if p ~= LP then lines[#lines + 1] = (F.isTeammate(p) and "TEAMMATE " or "ENEMY ") .. who(p) end
+            end
+            local txt = table.concat(lines, "\n")
+            pcall(function() if setclipboard then setclipboard(txt) end end)
+            return txt, #lines - 2
+        end
+
+        local folder = Instance.new("Folder")
+        folder.Name = "EggzyToolsESP"
+        folder.Parent = Workspace
+        local ents = {}
+        local function drop(p)
+            local e = ents[p]
+            if e then
+                pcall(function() e.hl:Destroy() end)
+                pcall(function() e.gui:Destroy() end)
+                ents[p] = nil
+            end
+        end
+        local function make(p, ch, head)
+            local e = { ch = ch }
+            local hl = Instance.new("Highlight")
+            hl.Name = "EggzyToolsHL"
+            hl.Adornee = ch
+            hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+            hl.FillTransparency = 0.55
+            hl.OutlineTransparency = 0
+            hl.Parent = folder
+            local gui = Instance.new("BillboardGui")
+            gui.Name = "EggzyToolsLabel"
+            gui.Adornee = head
+            gui.Size = UDim2.fromOffset(240, 40)
+            gui.StudsOffset = Vector3.new(0, head.Size.Y / 2 + 2.5, 0)
+            gui.AlwaysOnTop = true
+            gui.Parent = folder
+            local nameL = Instance.new("TextLabel")
+            nameL.Size = UDim2.new(1, 0, 0, 16)
+            nameL.BackgroundTransparency = 1
+            nameL.TextStrokeTransparency = 0.3
+            nameL.Font = Enum.Font.GothamBold
+            nameL.TextSize = 13
+            nameL.Parent = gui
+            local infoL = Instance.new("TextLabel")
+            infoL.Position = UDim2.new(0, 0, 0, 16)
+            infoL.Size = UDim2.new(1, 0, 0, 24)
+            infoL.BackgroundTransparency = 1
+            infoL.TextColor3 = Color3.fromRGB(255, 255, 255)
+            infoL.TextStrokeTransparency = 0
+            infoL.Font = Enum.Font.GothamBlack
+            infoL.TextSize = 16
+            infoL.Parent = gui
+            e.hl, e.gui, e.nameL, e.infoL = hl, gui, nameL, infoL
+            ents[p] = e
+            return e
+        end
+        local function step()
+            if not S.ESP then
+                if next(ents) then for p in pairs(ents) do drop(p) end end
+                return
+            end
+            local c3 = workspace.CurrentCamera
+            if not c3 then return end
+            local camPos = c3.CFrame.Position
+            local active, seen = {}, {}
+            for _, p in ipairs(Players:GetPlayers()) do
+                if p ~= LP then
+                    local ch = p.Character
+                    local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+                    local head = ch and ch:FindFirstChild("Head")
+                    local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+                    local team = F.isTeammate(p)
+                    if hum and head and hrp and hum.Health > 0 and (S.ESPTeammates or not team) then
+                        local dist = (hrp.Position - camPos).Magnitude
+                        if dist <= S.ESPRange then
+                            seen[p] = true
+                            local e = ents[p]
+                            if e and (e.ch ~= ch or not e.hl.Parent) then drop(p) e = nil end
+                            if not e then e = make(p, ch, head) end
+                            local col = team and Color3.fromRGB(80, 255, 120) or (S.RainbowESP and rainbow(0.3) or Color3.fromRGB(S.ColR, S.ColG, S.ColB))
+                            e.hl.FillColor = col
+                            e.hl.OutlineColor = col
+                            e.nameL.TextColor3 = col
+                            e.nameL.Text = p.Name .. (team and " [TEAM]" or "")
+                            local mx = math.max(hum.MaxHealth, 1)
+                            e.infoL.Text = string.format("HP %d / %d (%d%%)  |  %d studs", math.floor(hum.Health + 0.5), math.floor(mx + 0.5),
+                                math.floor(math.clamp(hum.Health / mx, 0, 1) * 100 + 0.5), math.floor(dist + 0.5))
+                            e.gui.MaxDistance = S.ESPRange
+                            active[#active + 1] = { e = e, d = dist }
+                        end
+                    end
+                end
+            end
+            table.sort(active, function(a, b) return a.d < b.d end)
+            for i, a in ipairs(active) do a.e.hl.Enabled = i <= 30 end -- Roblox draws at most 31 Highlights at once, the nearest ones get one
+            for p in pairs(ents) do if not seen[p] then drop(p) end end
+        end
+        task.spawn(function()
+            while Alive do
+                task.wait(0.12)
+                pcall(step)
+            end
+            for p in pairs(ents) do drop(p) end
+            pcall(function() folder:Destroy() end)
+        end)
+    end)()
+
     -- ===================== menu =====================
     do
         local C = newCard(pMain, "Movement", 1)
@@ -34671,12 +34932,25 @@ end)()
     do
         local C = newCard(pVision, "ESP", 1)
         if not hasDraw then C.note("<font color='#ffc400'>Drawing API missing: ESP boxes, lines and text cannot draw on this executor. Chams still work.</font>") end
-        C.toggle("Master ESP", "ESP")
+        C.toggle("Master ESP", "ESP", "Highlight + name, HP and distance above each player, like the MM2 ESP. Teammates are green")
+        C.toggle("Show Teammates", "ESPTeammates", "Teammates shown in green with [TEAM]")
+        C.input("Teammate names", "Teammates", "name1, name2 (only if auto detect misses them)")
+        C.input("Mark teammate key", "MarkKey", "G: aim at a teammate and press it")
+        C.toggle("Friends are teammates", "FriendsMates", "Anyone on your friends list counts as a teammate")
+        C.button("Clear marked teammates", function() F.marked = {} notify("Teammate", "Cleared") end)
+        local setTeamNote = C.note("Team source: checking...")
+        C.button("Copy team info", function()
+            local txt, n = F.teamDump()
+            notify("Team info", "Copied info for " .. n .. " other players. Paste it to me if teammates are not detected.")
+        end)
+        task.spawn(function()
+            while Alive do
+                task.wait(1)
+                pcall(setTeamNote, "Team source: " .. tostring(F.teamSource))
+            end
+        end)
         C.toggle("Box", "Box")
         C.toggle("Corner Box", "CornerBox")
-        C.toggle("Name", "Names")
-        C.toggle("Distance", "Distance")
-        C.toggle("Health Bar", "HealthBar")
         C.toggle("Skeleton", "Skeleton")
         C.toggle("Tracer", "Tracer")
         C.toggle("Tracer from top", "TracerTop")
@@ -34699,7 +34973,7 @@ end)()
         C.number("ESP Color R", "ColR", 0, 255, 5)
         C.number("ESP Color G", "ColG", 0, 255, 5)
         C.number("ESP Color B", "ColB", 0, 255, 5)
-        C.toggle("Team Check", "TeamCheck", "Skips teammates in ESP and aimbot")
+        C.note("Teammates are always skipped by the aimbot, trigger bot and chams, and shown green in the ESP.")
     end
     do
         local C = newCard(pVision, "Overlays", 4)
