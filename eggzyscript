@@ -200,7 +200,7 @@ local Config = {
     BuildNote = "v1.7.350-anticheat-evasion",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 433 },
+    Version = { Tweaks = 435 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -7955,9 +7955,9 @@ Config.Blade = {
 Config.Games = {
     {
         key = "shindo", name = "Shindo Life",
-        placeIds = { 5664805984, 4616652839, 5431071837, 4601350214 }, -- PlaceIds seen in EggzyHub_log.txt while the hub ran in Shindo Life
-        gameIds = {},  -- UNSET: not captured yet
-        names = {},
+        placeIds = { 5664805984, 4616652839, 5431071837, 4601350214, 5943872934 }, -- first four seen in EggzyHub_log.txt; 5943872934 from your "game not recognized" screenshot (name "[RPG] Open World")
+        gameIds = { 1511883870 },  -- from the same screenshot (GameId); matches every place in that game, including the Rell Coin farm place, if it belongs to the same game (not verified)
+        names = { "[rpg] open world" },
         nameContains = "shindo", -- ASSUMPTION: every Shindo Life place (menu, open world, maps) has "shindo" in its Roblox place name; not checked, the open world's real name was not captured
         -- Fallback for Shindo places not listed above (maps other than the menu): LocalPlayer holds the remotes/folders seen in your captures (startevent in WrenchSpy, statz in the training logs).
         playerChildren = { "startevent", "statz" },
@@ -36519,6 +36519,37 @@ track(LocalPlayer.Chatted:Connect(function(msg)
         main.Visible = not main.Visible
     end
 end))
+
+-- Late Shindo detection: the startevent / statz fingerprint can reach LocalPlayer well after the join (Rell coin farm and open world places especially). If detection
+-- already gave up and chose "unknown", keep watching; when the fingerprint shows up, restart the hub forced to Shindo so the Shindo pages replace the Universal ones.
+if Config.Game == "unknown" then
+    task.spawn(function()
+        local t0 = os.clock()
+        while Alive and os.clock() - t0 < 300 do
+            if LocalPlayer:FindFirstChild("startevent") and LocalPlayer:FindFirstChild("statz") then
+                local src
+                pcall(function() src = getgenv().EggzyHubSourceText end)
+                if type(src) ~= "string" then
+                    pcall(function() src = readfile(getgenv().EggzyHubReloadFile or "EggzyHub.lua") end)
+                end
+                local fn = type(src) == "string" and #src > 1000 and loadstring(src) or nil
+                if not fn then
+                    pcall(function()
+                        game:GetService("StarterGui"):SetCore("SendNotification", { Title = "Eggzy", Text = "Shindo Life detected late. Run the hub again to load the Shindo pages.", Duration = 8 })
+                    end)
+                    return
+                end
+                print("[EggzyHub] Shindo fingerprint appeared after the first detection pass: restarting as Shindo Life")
+                pcall(function() getgenv().EggzyGame = "shindo" end)
+                pcall(T3.unloadHub)
+                task.spawn(fn)
+                task.delay(10, function() pcall(function() if getgenv().EggzyGame == "shindo" then getgenv().EggzyGame = nil end end) end)
+                return
+            end
+            task.wait(1)
+        end
+    end)
+end
 
 local closeBtn = Instance.new("TextButton")
 closeBtn.Size = UDim2.fromOffset(28, 22)
