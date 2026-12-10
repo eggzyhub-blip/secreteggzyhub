@@ -200,7 +200,7 @@ local Config = {
     BuildNote = "v1.7.350-anticheat-evasion",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 432 },
+    Version = { Tweaks = 433 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -36450,26 +36450,60 @@ end)
 
 setPage(hideNonChessPages and "Chess" or "Home")
 
+-- Window fit and drag. The window is 720x480 at scale 1; a UIScale shrinks it to fit small screens (phones), and it is kept fully on screen after a drag, a
+-- resize or a rotation. Dragging works with the mouse and with a finger (touch).
 do
-    local dragging, startPos, startInput
-    topBar.InputBegan:Connect(function(i)
-        if i.UserInputType == Enum.UserInputType.MouseButton1 then
-            dragging, startPos, startInput = true, main.Position, i.Position
+    local BASE_W, BASE_H = 720, 480
+    local scaler = Instance.new("UIScale")
+    scaler.Name = "FitScale"
+    scaler.Parent = main
+    local function area()
+        local sz = gui.AbsoluteSize
+        if sz.X < 50 or sz.Y < 50 then
+            local cam = Workspace.CurrentCamera
+            sz = cam and cam.ViewportSize or Vector2.new(1280, 720)
         end
+        return sz
+    end
+    local function clampMain()
+        local sz = area()
+        local w, h = BASE_W * scaler.Scale, BASE_H * scaler.Scale
+        local px = math.max(0, math.min(main.Position.X.Offset, sz.X - w))
+        local py = math.max(0, math.min(main.Position.Y.Offset, sz.Y - h))
+        main.Position = UDim2.fromOffset(px, py)
+    end
+    local function fit()
+        local sz = area()
+        scaler.Scale = math.max(0.35, math.min(1, (sz.X - 16) / BASE_W, (sz.Y - 16) / BASE_H))
+        clampMain()
+    end
+    do -- first placement: centred
+        local sz = area()
+        scaler.Scale = math.max(0.35, math.min(1, (sz.X - 16) / BASE_W, (sz.Y - 16) / BASE_H))
+        main.Position = UDim2.fromOffset((sz.X - BASE_W * scaler.Scale) / 2, (sz.Y - BASE_H * scaler.Scale) / 2)
+    end
+    track(gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit))
+    pcall(function()
+        local cam = Workspace.CurrentCamera
+        if cam then track(cam:GetPropertyChangedSignal("ViewportSize"):Connect(fit)) end
     end)
-    logoFrame.InputBegan:Connect(function(i)
-        if i.UserInputType == Enum.UserInputType.MouseButton1 then
-            dragging, startPos, startInput = true, main.Position, i.Position
-        end
-    end)
+
+    local dragging, startPos, startInput = false, nil, nil
+    local function isPress(i) return i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch end
+    local function begin(i)
+        if isPress(i) then dragging, startPos, startInput = true, main.Position, i.Position end
+    end
+    topBar.InputBegan:Connect(begin)
+    logoFrame.InputBegan:Connect(begin)
     track(UserInputService.InputChanged:Connect(function(i)
-        if dragging and i.UserInputType == Enum.UserInputType.MouseMovement then
+        if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
             local d = i.Position - startInput
-            main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+            main.Position = UDim2.fromOffset(startPos.X.Offset + d.X, startPos.Y.Offset + d.Y)
+            clampMain()
         end
     end))
     track(UserInputService.InputEnded:Connect(function(i)
-        if i.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end
+        if isPress(i) then dragging = false end
     end))
 end
 
