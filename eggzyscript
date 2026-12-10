@@ -200,7 +200,7 @@ local Config = {
     BuildNote = "v1.7.350-anticheat-evasion",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 435 },
+    Version = { Tweaks = 441 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -32438,6 +32438,7 @@ end)()
         Chams = false, ChamsSolid = false, RainbowChams = false,
         RainbowESP = false, RainbowHealth = false, ColR = 255, ColG = 70, ColB = 70, TeamCheck = false,
         Crosshair = false, FpsCounter = false, AntiShake = false,
+        XhairOn = false, XhairPreset = "03 Classic - Cyan", XhairCustom = false, XhairR = 255, XhairG = 255, XhairB = 255, XhairScale = 1, XhairThick = 2, XhairOpacity = 100, XhairOutline = true,
         ThirdPerson = false, TPDistance = 12, Zoom = false, ZoomFov = 70, Stretch = false, StretchAmt = 0.67,
         -- aimbot
         FovCircle = false, FovRadius = 1500,
@@ -32469,7 +32470,25 @@ end)()
         S.CharSize, S.HipHeight = 1, 2
         S.Snap, S.SilentAim, S.LockTarget, S.AimMethod = false, false, false, "Auto"
     end)
-    local function save() pcall(function() writefile(CFG, HttpService:JSONEncode(S)) end) end
+    local SRAW = S
+    local function save() pcall(function() writefile(CFG, HttpService:JSONEncode(SRAW)) end) end
+    -- Rivals lobby (PlaceId 17625359962, from your GameId printout): the tabs stay, but every on/off switch reads OFF and ignores clicks, so nothing runs there
+    if Config.Game == "rivals" and game.PlaceId == 17625359962 then
+        S = setmetatable({}, {
+            __index = function(_, k)
+                local v = SRAW[k]
+                if type(v) == "boolean" and k ~= "Notify" then return false end
+                return v
+            end,
+            __newindex = function(_, k, v)
+                if type(SRAW[k]) == "boolean" and k ~= "Notify" then return end
+                SRAW[k] = v
+            end,
+        })
+        task.delay(3, function()
+            pcall(function() StarterGui:SetCore("SendNotification", { Title = "Eggzy", Text = "Rivals lobby: the tools are paused here and work in matches.", Duration = 6 }) end)
+        end)
+    end
     local function notify(title, text)
         if not S.Notify then return end
         pcall(function() StarterGui:SetCore("SendNotification", { Title = title, Text = text, Duration = 3 }) end)
@@ -32600,6 +32619,7 @@ end)()
             btn("+", -46, step)
         end
         -- dropdown: a header row that opens a list under it; options is a list or a function returning one (values may be numbers)
+        function C.slot() return nx() end
         function C.choice(label, key, options, cb)
             local wrap = Instance.new("Frame")
             wrap.Size = UDim2.new(1, 0, 0, 0)
@@ -33512,6 +33532,9 @@ end)()
     local function triggerStep(c3, now)
         if not S.TriggerBot or now - F.lastTrigger < 0.08 or now < (F.nextTrigScan or 0) then return end
         F.nextTrigScan = now + 0.05
+        -- never click while the hub window is open (or while typing): the trigger bot only acts in the game itself
+        if main.Visible and gui.Enabled then return end
+        if UserInputService:GetFocusedTextBox() then return end
         local h = hum()
         if not h or h.Health <= 0 then return end
         for _, p in ipairs(Players:GetPlayers()) do
@@ -33532,7 +33555,8 @@ end)()
             end
         end
     end
-    local function aimActiveNow() return S.Aimbot end
+    -- the aimbot only acts in the game itself: not while the hub window is open and not while typing in a text box
+    local function aimActiveNow() return S.Aimbot and not (main.Visible and gui.Enabled) and UserInputService:GetFocusedTextBox() == nil end
     local function aimDiag(c3)
         local m = UserInputService:GetMouseLocation()
         local n, a, r, f = 0, 0, 0, 0
@@ -33829,6 +33853,791 @@ end)()
         end
     end
 
+    -- ===== CROSSHAIR DESIGNER: gallery of 30 crosshair pictures + 100 line/ring presets (20 shapes x 5 colors) + your own PNGs, drawn with GUI frames (no Drawing API needed) =====
+    ;(function()
+        local function rgb(r, g, b) return Color3.fromRGB(r, g, b) end
+        local XCOLORS = {
+            { "Red", rgb(255, 60, 60) }, { "Green", rgb(80, 255, 80) }, { "Cyan", rgb(0, 230, 255) },
+            { "Yellow", rgb(255, 225, 0) }, { "White", rgb(255, 255, 255) },
+        }
+        -- item kinds: {"r", x0, y0, x1, y1} edge rectangle; {"c", cx, cy, w, h, rot} centred rotated rectangle; {"o", radius, thickness} ring;
+        -- {"d", radius} filled round dot; {"s", half, thickness, rot} square outline; {"px", rows, palette, cell} pixel picture; {"g", radius} soft glow; {"img", url} your own image
+        local function arms(g, l, T, skip)
+            local h = T / 2
+            local out = {}
+            if skip ~= "L" then out[#out + 1] = { "r", -g - l, -h, -g, h } end
+            if skip ~= "R" then out[#out + 1] = { "r", g, -h, g + l, h } end
+            if skip ~= "U" then out[#out + 1] = { "r", -h, -g - l, h, -g } end
+            if skip ~= "D" then out[#out + 1] = { "r", -h, g, h, g + l } end
+            return out
+        end
+        local function diag(g, l, T)
+            local out = {}
+            local d = (g + l / 2) * 0.70710678
+            for _, sx in ipairs({ -1, 1 }) do
+                for _, sy in ipairs({ -1, 1 }) do
+                    out[#out + 1] = { "c", sx * d, sy * d, l, T, (sx * sy > 0) and 45 or -45 }
+                end
+            end
+            return out
+        end
+        local function merge(a, b) for _, v in ipairs(b) do a[#a + 1] = v end return a end
+        local STYLES = {
+            { "Classic", function(T) return arms(4, 10, T) end },
+            { "Tight", function(T) return arms(2, 6, T) end },
+            { "Long", function(T) return arms(6, 18, T) end },
+            { "Plus", function(T) return arms(0, 12, T) end },
+            { "Dot", function(T) return { { "d", T } } end },
+            { "Big Dot", function(T) return { { "d", T * 2.5 } } end },
+            { "Cross Dot", function(T) return merge(arms(5, 9, T), { { "d", math.max(1, T * 0.75) } }) end },
+            { "T Shape", function(T) return arms(4, 10, T, "U") end },
+            { "Inverted T", function(T) return arms(4, 10, T, "D") end },
+            { "X", function(T) return diag(3, 9, T) end },
+            { "X Dot", function(T) return merge(diag(4, 8, T), { { "d", math.max(1, T * 0.75) } }) end },
+            { "Circle", function(T) return { { "o", 12, T } } end },
+            { "Circle Dot", function(T) return { { "o", 10, T }, { "d", T * 0.75 } } end },
+            { "Circle Cross", function(T) return merge({ { "o", 13, T } }, arms(3, 6, T)) end },
+            { "Small Ring", function(T) return { { "o", 5, T } } end },
+            { "Brackets", function(T)
+                local out, h = {}, T / 2
+                for _, sx in ipairs({ -1, 1 }) do
+                    for _, sy in ipairs({ -1, 1 }) do
+                        local ox, oy, ix, iy = sx * 9, sy * 9, sx * 3, sy * 3
+                        out[#out + 1] = { "r", math.min(ox, ix), oy - h, math.max(ox, ix), oy + h }
+                        out[#out + 1] = { "r", ox - h, math.min(oy, iy), ox + h, math.max(oy, iy) }
+                    end
+                end
+                return out
+            end },
+            { "Chevron", function(T) return { { "c", 3.5, 2.5, 10, T, 45 }, { "c", -3.5, 2.5, 10, T, -45 } } end },
+            { "Diamond", function(T) return { { "s", 7, T, 45 } } end },
+            { "Square", function(T) return { { "s", 8, T, 0 } } end },
+            { "Dash Cross", function(T) return merge(arms(3, 4, T), arms(10, 4, T)) end },
+        }
+        -- pixel pictures: "." empty, a = main color (follows "Use Own Color"), b = dark outline (follows "Black Outline"), c = highlight, d = accent, e = second tone
+        local BM = {
+            heart = {
+                "...............",
+                "...............",
+                "....b.....b....",
+                "..bbabb.bbabb..",
+                ".baacaabaaaaab.",
+                ".baacaaaaaaaab.",
+                ".baaaaaaaaaaab.",
+                ".baaaaaaaaaaab.",
+                "..baaaaaaaaab..",
+                "...baaaaaaab...",
+                "....baaaaab....",
+                ".....baaab.....",
+                "......bab......",
+                ".......b.......",
+                "...............",
+            },
+            heart_small = {
+                "...........",
+                "...........",
+                "..bbb.bbb..",
+                ".baaabaaab.",
+                ".baaaaaaab.",
+                ".baaaaaaab.",
+                ".baaaaaaab.",
+                "..baaaaab..",
+                "...baaab...",
+                "....bbb....",
+                "...........",
+            },
+            heart_outline = {
+                "...............",
+                "...............",
+                "...............",
+                "....a.....a....",
+                "..aa.aa.aa.aa..",
+                "..a....a....a..",
+                "..a.........a..",
+                "..a.........a..",
+                "...a.......a...",
+                "....a.....a....",
+                ".....a...a.....",
+                "......a.a......",
+                ".......a.......",
+                "...............",
+                "...............",
+            },
+            heart_cross = {
+                "..........a..........",
+                "..........a..........",
+                "..........a..........",
+                "..........a..........",
+                ".....................",
+                ".....................",
+                ".....................",
+                ".....................",
+                ".......aaa.aaa.......",
+                ".......aaaaaaa.......",
+                "aaaa...aaaaaaa...aaaa",
+                ".......aaaaaaa.......",
+                "........aaaaa........",
+                ".........aaa.........",
+                ".....................",
+                ".....................",
+                ".....................",
+                "..........a..........",
+                "..........a..........",
+                "..........a..........",
+                "..........a..........",
+            },
+            star = {
+                ".................",
+                "........b........",
+                ".......bab.......",
+                ".......bab.......",
+                "......baaab......",
+                "......baaab......",
+                "...bbbaaaaabbb...",
+                "..baaaaaaaaaaab..",
+                "...baaaaaaaaab...",
+                "....baaaaaaab....",
+                "....baaaaaaab....",
+                "....baaaaaaab....",
+                "....baaabaaab....",
+                "....babb.bbab....",
+                ".....b.....b.....",
+                ".................",
+                ".................",
+            },
+            star_outline = {
+                ".................",
+                "........a........",
+                "........a........",
+                ".......a.a.......",
+                ".......a.a.......",
+                "......a...a......",
+                ".aaaaa.....aaaaa.",
+                "..a...........a..",
+                "...a.........a...",
+                "....a.......a....",
+                ".....a.....a.....",
+                ".....a.....a.....",
+                "....a..aaa..a....",
+                "....a.a...a.a....",
+                "....aa.....aa....",
+                ".................",
+                ".................",
+            },
+            star_gold = {
+                ".................",
+                "........b........",
+                ".......bab.......",
+                ".......bab.......",
+                "......bccab......",
+                ".....bbcaabb.....",
+                "..bbbaccaaaabbb..",
+                ".baaaaaaaaaaaaab.",
+                "..bbaaaaaaaaabb..",
+                "....baaaaaaab....",
+                "....baaaaaaab....",
+                "....baaaaaaab....",
+                "....baaabaaab....",
+                "....babb.bbab....",
+                ".....b.....b.....",
+                ".................",
+                ".................",
+            },
+            sparkle = {
+                "...............",
+                ".......a.......",
+                ".......a.......",
+                ".......a.......",
+                ".......a.......",
+                "......aaa......",
+                ".....aaaaa.....",
+                ".aaaaaaaaaaaaa.",
+                ".....aaaaa.....",
+                "......aaa......",
+                ".......a.......",
+                ".......a.......",
+                ".......a.......",
+                ".......a.......",
+                "...............",
+            },
+            sparkle_rays = {
+                "...............",
+                ".......a.......",
+                ".......a.......",
+                ".......a.......",
+                "......aaa......",
+                "......aaa......",
+                ".....aacaa.....",
+                ".aaaaacccaaaaa.",
+                ".....aacaa.....",
+                "......aaa......",
+                "......aaa......",
+                ".......a.......",
+                ".......a.......",
+                ".......a.......",
+                "...............",
+            },
+            cross = {
+                "........b........",
+                ".......bab.......",
+                "......baaab......",
+                "......baaab......",
+                "...bbbbaaabbbb...",
+                "..baaaaaaaaaaab..",
+                "..baaaaaaaaaaab..",
+                "...bbbbaaabbbb...",
+                "......baaab......",
+                "......baaab......",
+                "......baaab......",
+                "......baaab......",
+                "......baaab......",
+                "......baaab......",
+                "......baaab......",
+                "......baaab......",
+                ".......bbb.......",
+            },
+            pentagram = {
+                ".....................",
+                ".......aaaaaaa.......",
+                ".....aaa..a..aaa.....",
+                "....aa...aaa...aa....",
+                "...aa....aaa....aa...",
+                "..aa.....a.a.....aa..",
+                "..a.....aa.aa.....a..",
+                ".aa.....aa.aa.....aa.",
+                ".aaaaaaaaaaaaaaaaaaa.",
+                ".a.aa..aa...aa..aa.a.",
+                ".a..aaaaa...aaaaa..a.",
+                ".a....aa.....aa....a.",
+                ".a....aaa...aaa....a.",
+                ".aa...aaaaaaaaa...aa.",
+                "..a...a..aaa..a...a..",
+                "..aa.aa.aa.aa.aa.aa..",
+                "...aaaaa.....aaaaa...",
+                "....aaa.......aaa....",
+                ".....aaa.....aaa.....",
+                ".......aaaaaaa.......",
+                ".....................",
+            },
+            paw = {
+                "...............",
+                "....aa...aa....",
+                "....aaa.aaa....",
+                "....aaa.aaa....",
+                ".aa.aa...aa.aa.",
+                ".aaa.......aaa.",
+                ".aaa.......aaa.",
+                ".aa.........aa.",
+                "......aaa......",
+                ".....aaaaaa....",
+                "....aaaaaaa....",
+                "....aaaaaaa....",
+                "....aaaaaaa....",
+                "......aaaa.....",
+                "...............",
+            },
+            cat = {
+                "...................",
+                "...................",
+                "...bb.........bb...",
+                "..baab.......baab..",
+                "..baaab.....baaab..",
+                "..baaaabbbbbaaaab..",
+                "..baaaaaaaaaaaaab..",
+                "..baaaaaaaaaaaaab..",
+                "..baaaaaaaaaaaaab..",
+                ".baaaaaaaaaaaaaaab.",
+                ".baaaacaaaaacaaaab.",
+                ".baaaacaaaaacaaaab.",
+                ".baaaaaaaaaaaaaaab.",
+                "..baaaaaadaaaaaab..",
+                "...baaaaaaaaaaab...",
+                "....baaaaaaaaab....",
+                ".....bbbaaabbb.....",
+                "........bbb........",
+                "...................",
+            },
+            pixel_cat = {
+                "...............",
+                "..a.........a..",
+                "..aa.......aa..",
+                "..aaaaaaaaaaa..",
+                "..aaaaaaaaaaa..",
+                "..aabaaaaabaa..",
+                "..aabaaaaabaa..",
+                "c.aaaaadaaaaa.c",
+                "..aaaaaaaaaaa..",
+                "c.aaaaaaaaaaa.c",
+                "...aaaaaaaaa...",
+                "...............",
+            },
+            bunny = {
+                "...................",
+                "......bb...bb......",
+                ".....baab.baab.....",
+                "....baaab.baaab....",
+                "....baaab.baaab....",
+                "....baaab.baaab....",
+                "....baaab.baaab....",
+                "....baaab.baaab....",
+                "....baaabbbaaab....",
+                ".....baaaaaaab.....",
+                "....baaaaaaaaab....",
+                "...baaaaaaaaaaab...",
+                "...baaabaaaabaab...",
+                "...baaaaaaaaaaab...",
+                "...baaaaaadaaaab...",
+                "....baaaaaaaaab....",
+                ".....bbaaaaabb.....",
+                ".......bbbbb.......",
+                "...................",
+            },
+            smiley = {
+                "......bbbbb......",
+                "....bbaaaaabb....",
+                "...baaaaaaaaab...",
+                "..baaaaaaaaaaab..",
+                ".baaaaaaaaaaaaab.",
+                ".baaaaaaaaaaaaab.",
+                "baaaabaaaaabaaaab",
+                "baaaabaaaaabaaaab",
+                "baaaaaaaaaaaaaaab",
+                "baaaaaaaaaaaaaaab",
+                "baaabaaaaaabaaaab",
+                ".baaabaaaabaaaab.",
+                ".baaaabbbbaaaaab.",
+                "..baaaaaaaaaaab..",
+                "...baaaaaaaaab...",
+                "....bbaaaaabb....",
+                "......bbbbb......",
+            },
+            skull = {
+                "........b........",
+                ".....bbbabbb.....",
+                "...bbaaaaaaabb...",
+                "..baaaaaaaaaaab..",
+                "..baaaaaaaaaaab..",
+                ".baaaaaaaaaaaaab.",
+                ".baaaaaaaaaaaaab.",
+                ".baaabbaaabbaaab.",
+                "..baabbaaabbaaab.",
+                "..baaaaaaaaaaab..",
+                "...bbaaabaaaab...",
+                "....baaaaaaab....",
+                "....baaaaaaab....",
+                "....babababab....",
+                "....babababab....",
+                ".....bbbbbbb.....",
+                ".................",
+            },
+            ghost = {
+                "........b........",
+                ".....bbbabbb.....",
+                "...bbaaaaaaabb...",
+                "..baaaaaaaaaaab..",
+                "..baaaaaaaaaaab..",
+                ".baaaaaaaaaaaaab.",
+                ".baaaaaaaaaaaaab.",
+                ".baaaabaaabaaaab.",
+                ".baaaabaaabaaaab.",
+                ".baaaaaaaaaaaaab.",
+                ".baaaaaaaaaaaaab.",
+                ".baaaaaabaaaaaab.",
+                ".baabaaabaaabaab.",
+                "..bb.bab.bab.bb..",
+                "......b...b......",
+                ".................",
+                ".................",
+            },
+            donut = {
+                ".........b.........",
+                "......bbbebbb......",
+                "....bbeeeeeeebb....",
+                "...beeeaaaaaeeeb...",
+                "..beeaaaaacaaaeeb..",
+                "..beaacaaaaaaaaeb..",
+                ".beeaaaaaaaaaaaeeb.",
+                ".beacaaabbbcaaaaeb.",
+                ".beaaaab...baacaeb.",
+                "beeaaaab...baaaaeeb",
+                ".beaaaab...baaaaeeb",
+                ".beacaaabbbaaaaaeb.",
+                ".beeaaaaaaaaacaeeb.",
+                "..beaaaaaaaaaaaeeb.",
+                "..beeaaacaaaaaeeb..",
+                "...beeeaaaaaeeeb...",
+                "....bbeeeeeeeeb....",
+                "......bbbeebbb.....",
+                ".........bb........",
+            },
+            lightning = {
+                ".........bb......",
+                "........baab.....",
+                "........baab.....",
+                ".......baaab.....",
+                "......baaab......",
+                ".....baaaab......",
+                ".....baaabbbb....",
+                "....baaaaaaaab...",
+                "...baaaaaaaab....",
+                "....bbbbaaab.....",
+                ".......baab......",
+                "......baaab......",
+                "......baab.......",
+                "......bab........",
+                ".....bab.........",
+                "......b..........",
+                ".................",
+            },
+            flame = {
+                ".................",
+                "........bb.......",
+                ".......baab......",
+                ".......baab......",
+                "......baaaab.....",
+                "......baaaaab....",
+                "....bbbaaaaab....",
+                "...baaaaaaaaab...",
+                "...baaaaaaaaab...",
+                "..baaaacccaaaab..",
+                "...baacccccaab...",
+                "...baacccccaab...",
+                "...baacccccaab...",
+                "....bacccccab....",
+                ".....bacccab.....",
+                "......bbbbb......",
+                ".................",
+            },
+            crescent = {
+                ".................",
+                ".....bb..........",
+                "....baab.........",
+                "...baaab.........",
+                "..baaab..........",
+                ".baaaab..........",
+                ".baaaab..........",
+                ".baaaab..........",
+                "baaaaab..........",
+                ".baaaab..........",
+                ".baaaab..........",
+                ".baaaaab.........",
+                "..baaaaabbb......",
+                "...baaaaaaab.....",
+                "....baaaaaaab....",
+                ".....bbbabbb.....",
+                "........b........",
+            },
+            gem = {
+                ".................",
+                ".....bbbbbbb.....",
+                "....baaaaaaab....",
+                "...baaaaaaaaab...",
+                "..baaaaaaaaaaab..",
+                ".baaaaaaaaaaaaab.",
+                ".baaaaaaaaaaaaab.",
+                ".bcccccccccccccb.",
+                "..baaaaaaaaaaab..",
+                "...baaaaaaaaab...",
+                "...baaaaaaaaab...",
+                "....baaaaaaab....",
+                ".....baaaaab.....",
+                "......baaab......",
+                ".......bab.......",
+                "........b........",
+                ".................",
+            },
+        }
+        local GALLERY = {
+            { "Heart", "heart_small", rgb(255, 105, 180) }, { "Red Heart", "heart", rgb(255, 45, 70) }, { "Green Heart", "heart", rgb(60, 230, 90) },
+            { "Blue Heart", "heart", rgb(50, 110, 255) }, { "Yellow Heart", "heart", rgb(255, 215, 40) }, { "Outline Heart", "heart_outline", rgb(255, 130, 200) },
+            { "Heart Cross", "heart_cross", rgb(0, 220, 255) }, { "Star", "star", rgb(255, 215, 60) }, { "Star Outline", "star_outline", rgb(190, 170, 255) },
+            { "Sparkle", "sparkle", rgb(255, 255, 255) }, { "Pink Sparkle", "sparkle_rays", rgb(255, 130, 220) }, { "Gold Star", "star_gold", rgb(255, 190, 30) },
+            { "Cross", "cross", rgb(240, 240, 255) }, { "Pentagram", "pentagram", rgb(230, 40, 50) }, { "Paw", "paw", rgb(255, 255, 255) },
+            { "Cat", "cat", rgb(230, 230, 240) }, { "Pixel Cat", "pixel_cat", rgb(200, 200, 210) }, { "Bunny", "bunny", rgb(250, 240, 245) },
+            { "Smiley", "smiley", rgb(255, 220, 40) }, { "Skull", "skull", rgb(235, 235, 235) }, { "Ghost", "ghost", rgb(240, 240, 255) },
+            { "Orb", nil, rgb(170, 90, 255), 4 }, { "Glowing Circle", nil, rgb(0, 230, 255), 7 }, { "Donut", "donut", rgb(255, 120, 175) },
+            { "Blue Donut", "donut", rgb(90, 190, 255) }, { "Lightning", "lightning", rgb(255, 230, 50) }, { "Flame", "flame", rgb(255, 130, 30) },
+            { "Crescent", "crescent", rgb(255, 240, 170) }, { "Gem", "gem", rgb(70, 220, 255) },
+        }
+        local PRESETS, NAMES, BYNAME, TILES = {}, {}, {}, {}
+        for si, st in ipairs(STYLES) do
+            for ci, col in ipairs(XCOLORS) do
+                local name = string.format("%02d %s - %s", (si - 1) * 5 + ci, st[1], col[1])
+                local p = { name = name, build = st[2], color = col[2] }
+                PRESETS[#PRESETS + 1] = p
+                NAMES[#NAMES + 1] = name
+                BYNAME[name] = p
+            end
+        end
+        TILES[1] = { name = "Default", build = function(T) return arms(2, 5, 2) end, color = rgb(150, 150, 160), ts = 1.4 }
+        for _, g in ipairs(GALLERY) do
+            local pal = { b = rgb(22, 10, 22), c = rgb(255, 255, 255), d = rgb(255, 150, 180), e = rgb(225, 175, 110) }
+            local p = { name = g[1], color = g[3], ts = g[4] and 2.2 or 1.4 }
+            if g[2] then
+                pal.a = g[3]
+                p.build = function() return { { "px", BM[g[2]], pal, 2 } } end
+            else
+                p.build = function() return { { "g", g[4] } } end
+            end
+            TILES[#TILES + 1] = p
+            BYNAME[p.name] = p
+        end
+        pcall(function()
+            if typeof(isfolder) ~= "function" or typeof(listfiles) ~= "function" or typeof(getcustomasset) ~= "function" then return end
+            if not isfolder("EggzyCrosshairs") and typeof(makefolder) == "function" then makefolder("EggzyCrosshairs") end
+            for _, path in ipairs(listfiles("EggzyCrosshairs")) do
+                local low = string.lower(path)
+                if string.match(low, "%.png$") or string.match(low, "%.jpg$") or string.match(low, "%.jpeg$") then
+                    local file = string.match(path, "([^/\\]+)$") or path
+                    local nm = "My " .. string.gsub(file, "%.%w+$", "")
+                    local url
+                    pcall(function() url = getcustomasset(path) end)
+                    if url and not BYNAME[nm] then
+                        local p = { name = nm, color = Color3.new(1, 1, 1), ts = 1, build = function() return { { "img", url } } end }
+                        TILES[#TILES + 1] = p
+                        BYNAME[nm] = p
+                    end
+                end
+            end
+        end)
+        F.xhairNames = NAMES
+        F.xhairCount = #PRESETS
+        F.xhairTiles = #TILES - 1
+
+        local sg
+        local marks = {}
+        local function round(v) return math.floor(v + 0.5) end
+        local function clear()
+            if sg then pcall(function() sg:Destroy() end) sg = nil end
+        end
+        -- o: sc (scale), col (main color), tr (transparency 0..1), out (outline on), fit (tile preview box in px, or nil)
+        local function drawItems(root, items, o)
+            local sc, col, tr, out = o.sc, o.col, o.tr, o.out
+            local function fill(f, z)
+                f.BackgroundColor3 = col
+                f.BackgroundTransparency = tr
+                f.BorderSizePixel = 0
+                f.ZIndex = z or 2
+                f.Parent = root
+                if out then
+                    local st = Instance.new("UIStroke")
+                    st.Color = Color3.new(0, 0, 0)
+                    st.Thickness = 1
+                    st.Transparency = tr
+                    st.Parent = f
+                end
+            end
+            local function ring(r, t, z, color, transp)
+                local f = Instance.new("Frame")
+                f.AnchorPoint = Vector2.new(0.5, 0.5)
+                f.Position = UDim2.fromOffset(0, 0)
+                f.Size = UDim2.fromOffset(math.max(1, round(r * 2)), math.max(1, round(r * 2)))
+                f.BackgroundTransparency = 1
+                f.BorderSizePixel = 0
+                f.ZIndex = z
+                f.Parent = root
+                Instance.new("UICorner", f).CornerRadius = UDim.new(0.5, 0)
+                local st = Instance.new("UIStroke")
+                st.Color = color
+                st.Thickness = math.max(1, round(t))
+                st.Transparency = transp
+                st.Parent = f
+            end
+            for _, it in ipairs(items) do
+                local k = it[1]
+                if k == "r" then
+                    local x0, y0, x1, y1 = round(it[2] * sc), round(it[3] * sc), round(it[4] * sc), round(it[5] * sc)
+                    local f = Instance.new("Frame")
+                    f.Position = UDim2.fromOffset(x0, y0)
+                    f.Size = UDim2.fromOffset(math.max(1, x1 - x0), math.max(1, y1 - y0))
+                    fill(f)
+                elseif k == "c" then
+                    local f = Instance.new("Frame")
+                    f.AnchorPoint = Vector2.new(0.5, 0.5)
+                    f.Position = UDim2.fromOffset(round(it[2] * sc), round(it[3] * sc))
+                    f.Size = UDim2.fromOffset(math.max(1, round(it[4] * sc)), math.max(1, round(it[5] * sc)))
+                    f.Rotation = it[6]
+                    fill(f)
+                elseif k == "d" then
+                    local r = math.max(1, it[2] * sc)
+                    local f = Instance.new("Frame")
+                    f.AnchorPoint = Vector2.new(0.5, 0.5)
+                    f.Position = UDim2.fromOffset(0, 0)
+                    f.Size = UDim2.fromOffset(math.max(1, round(r * 2)), math.max(1, round(r * 2)))
+                    Instance.new("UICorner", f).CornerRadius = UDim.new(0.5, 0)
+                    fill(f)
+                elseif k == "o" then
+                    if out then ring(it[2] * sc, it[3] + 2, 1, Color3.new(0, 0, 0), tr) end
+                    ring(it[2] * sc, it[3], 2, col, tr)
+                elseif k == "s" then
+                    local f = Instance.new("Frame")
+                    f.AnchorPoint = Vector2.new(0.5, 0.5)
+                    f.Position = UDim2.fromOffset(0, 0)
+                    f.Size = UDim2.fromOffset(round(it[2] * 2 * sc), round(it[2] * 2 * sc))
+                    f.Rotation = it[4]
+                    f.BackgroundTransparency = 1
+                    f.BorderSizePixel = 0
+                    f.ZIndex = 2
+                    f.Parent = root
+                    local st = Instance.new("UIStroke")
+                    st.Color = col
+                    st.Thickness = math.max(1, round(it[3]))
+                    st.Transparency = tr
+                    st.Parent = f
+                elseif k == "px" then
+                    local rows, pal = it[2], it[3]
+                    local nc, nr = #rows[1], #rows
+                    local cp = o.fit and math.max(1, math.floor(o.fit / math.max(nc, nr))) or math.max(1, round(it[4] * sc))
+                    local ox, oy = -math.floor(nc * cp / 2), -math.floor(nr * cp / 2)
+                    for y = 1, nr do
+                        local row = rows[y]
+                        local x = 1
+                        while x <= nc do
+                            local ch = string.sub(row, x, x)
+                            if ch ~= "." and not (ch == "b" and not out) then
+                                local x2 = x
+                                while x2 < nc and string.sub(row, x2 + 1, x2 + 1) == ch do x2 = x2 + 1 end
+                                local f = Instance.new("Frame")
+                                f.Position = UDim2.fromOffset(ox + (x - 1) * cp, oy + (y - 1) * cp)
+                                f.Size = UDim2.fromOffset((x2 - x + 1) * cp, cp)
+                                f.BackgroundColor3 = (ch == "a") and col or (pal[ch] or col)
+                                f.BackgroundTransparency = tr
+                                f.BorderSizePixel = 0
+                                f.ZIndex = 2
+                                f.Parent = root
+                                x = x2 + 1
+                            else
+                                x = x + 1
+                            end
+                        end
+                    end
+                elseif k == "g" then
+                    local R = it[2] * sc
+                    for i = 1, 6 do
+                        local r = R * (1.25 - 0.2 * (i - 1))
+                        local t = 1 - (1 - (0.9 - 0.14 * i)) * (1 - tr)
+                        local f = Instance.new("Frame")
+                        f.AnchorPoint = Vector2.new(0.5, 0.5)
+                        f.Position = UDim2.fromOffset(0, 0)
+                        f.Size = UDim2.fromOffset(math.max(1, round(r * 2)), math.max(1, round(r * 2)))
+                        f.BackgroundColor3 = (i == 6) and Color3.new(1, 1, 1) or col
+                        f.BackgroundTransparency = t
+                        f.BorderSizePixel = 0
+                        f.ZIndex = i
+                        f.Parent = root
+                        Instance.new("UICorner", f).CornerRadius = UDim.new(0.5, 0)
+                    end
+                elseif k == "img" then
+                    local px = o.fit or math.max(8, round(32 * sc))
+                    local f = Instance.new("ImageLabel")
+                    f.AnchorPoint = Vector2.new(0.5, 0.5)
+                    f.Position = UDim2.fromOffset(0, 0)
+                    f.Size = UDim2.fromOffset(px, px)
+                    f.BackgroundTransparency = 1
+                    f.BorderSizePixel = 0
+                    f.Image = it[2]
+                    f.ImageTransparency = tr
+                    f.ZIndex = 2
+                    f.Parent = root
+                end
+            end
+        end
+        local function mark()
+            local cur = S.XhairOn and S.XhairPreset or "Default"
+            for _, m in ipairs(marks) do
+                local on = (m.name == cur)
+                m.stroke.Color = on and Theme.Accent or Theme.BorderSoft
+                m.stroke.Thickness = on and 2 or 1
+                m.stroke.Transparency = on and 0 or 0.6
+            end
+        end
+        local function apply()
+            clear()
+            mark()
+            if not S.XhairOn then return end
+            local preset = BYNAME[S.XhairPreset] or PRESETS[1]
+            local col = preset.color
+            if S.XhairCustom then col = Color3.fromRGB(math.clamp(S.XhairR, 0, 255), math.clamp(S.XhairG, 0, 255), math.clamp(S.XhairB, 0, 255)) end
+            sg = Instance.new("ScreenGui")
+            sg.Name = "EggzyCrosshair"
+            sg.ResetOnSpawn = false
+            sg.IgnoreGuiInset = true
+            sg.DisplayOrder = 900
+            sg.Parent = guiParent()
+            local root = Instance.new("Frame")
+            root.Size = UDim2.fromOffset(0, 0)
+            root.Position = UDim2.fromScale(0.5, 0.5)
+            root.BackgroundTransparency = 1
+            root.Parent = sg
+            drawItems(root, preset.build(math.clamp(S.XhairThick, 1, 8)), {
+                sc = math.clamp(S.XhairScale, 0.3, 6), col = col, tr = 1 - math.clamp(S.XhairOpacity, 5, 100) / 100, out = S.XhairOutline,
+            })
+        end
+        F.xhairApply = apply
+        -- the picture grid shown in the Vision page card: Default (= off) plus every picture; the clicked one turns the crosshair on
+        F.xhairGallery = function(parent, order)
+            local wrap = Instance.new("Frame")
+            wrap.Size = UDim2.new(1, 0, 0, 0)
+            wrap.AutomaticSize = Enum.AutomaticSize.Y
+            wrap.BackgroundTransparency = 1
+            wrap.LayoutOrder = order
+            wrap.Parent = parent
+            local grid = Instance.new("UIGridLayout", wrap)
+            grid.CellSize = UDim2.fromOffset(78, 82)
+            grid.CellPadding = UDim2.fromOffset(6, 6)
+            grid.SortOrder = Enum.SortOrder.LayoutOrder
+            for i, p in ipairs(TILES) do
+                local b = Instance.new("TextButton")
+                b.BackgroundColor3 = Theme.Surface
+                b.BackgroundTransparency = 0.15
+                b.BorderSizePixel = 0
+                b.Text = ""
+                b.AutoButtonColor = false
+                b.LayoutOrder = i
+                b.Parent = wrap
+                Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8)
+                local st = Instance.new("UIStroke")
+                st.Color = Theme.BorderSoft
+                st.Thickness = 1
+                st.Transparency = 0.6
+                st.Parent = b
+                local holder = Instance.new("Frame")
+                holder.Size = UDim2.fromOffset(0, 0)
+                holder.Position = UDim2.new(0.5, 0, 0, 33)
+                holder.BackgroundTransparency = 1
+                holder.Parent = b
+                pcall(function() drawItems(holder, p.build(2), { sc = p.ts or 1.4, col = p.color, tr = 0, out = true, fit = 44 }) end)
+                local lbl = Instance.new("TextLabel")
+                lbl.Size = UDim2.new(1, -6, 0, 20)
+                lbl.Position = UDim2.new(0, 3, 1, -22)
+                lbl.BackgroundTransparency = 1
+                lbl.Text = p.name
+                lbl.TextColor3 = Theme.TextDim
+                lbl.Font = Enum.Font.GothamMedium
+                lbl.TextSize = 10
+                lbl.TextWrapped = true
+                lbl.Parent = b
+                marks[#marks + 1] = { name = p.name, stroke = st }
+                b.MouseButton1Click:Connect(function()
+                    if p.name == "Default" then
+                        S.XhairOn = false
+                    else
+                        S.XhairOn = true
+                        S.XhairPreset = p.name
+                    end
+                    save()
+                    apply()
+                end)
+            end
+            mark()
+        end
+        task.spawn(function()
+            while Alive do task.wait(1) end
+            clear()
+        end)
+        apply()
+    end)()
+
     -- ===================== menu =====================
     do
         local C = newCard(pMain, "Movement", 1)
@@ -33899,6 +34708,20 @@ end)()
         C.toggle("Anti Camera Shake", "AntiShake")
     end
     do
+        local C = newCard(pVision, "Crosshair Designer", 6)
+        C.note("Pick a picture to turn it on; Default turns it off. Put your own PNG or JPG files in the EggzyCrosshairs folder of your executor workspace and re-run the hub to add them.")
+        F.xhairGallery(C.body, C.slot())
+        C.choice("Line + ring shapes (100)", "XhairPreset", F.xhairNames, function() S.XhairOn = true save() F.xhairApply() end)
+        C.number("Size", "XhairScale", 0.3, 6, 0.1, function() F.xhairApply() end)
+        C.number("Thickness", "XhairThick", 1, 8, 1, function() F.xhairApply() end)
+        C.number("Opacity", "XhairOpacity", 5, 100, 5, function() F.xhairApply() end)
+        C.toggle("Black Outline", "XhairOutline", nil, function() F.xhairApply() end)
+        C.toggle("Use Own Color", "XhairCustom", "Ignores the preset color", function() F.xhairApply() end)
+        C.number("Color R", "XhairR", 0, 255, 5, function() F.xhairApply() end)
+        C.number("Color G", "XhairG", 0, 255, 5, function() F.xhairApply() end)
+        C.number("Color B", "XhairB", 0, 255, 5, function() F.xhairApply() end)
+    end
+    do
         local C = newCard(pVision, "Camera", 5)
         C.toggle("Third Person", "ThirdPerson", nil, function() applyThird() end)
         C.number("TP Distance", "TPDistance", 2, 128, 1, function() applyThird() end)
@@ -33925,7 +34748,7 @@ end)()
         C.toggle("Wall Check", "WallCheck", "Falls back to another body part when the chosen one is behind cover")
         C.choice("Target Part", "TargetPart", { "Head", "HumanoidRootPart", "UpperTorso", "Torso", "LowerTorso" })
         C.toggle("Prediction", "Prediction", "Leads moving targets using your network ping")
-        C.toggle("Trigger Bot", "TriggerBot", "Shoots whenever an enemy in range is visible with nothing in the way")
+        C.toggle("Trigger Bot", "TriggerBot", "Shoots when an enemy in range is visible with nothing in the way. Paused while the hub is open")
         C.number("Trigger Range (studs)", "TriggerRange", 10, 3000, 10)
         C.input("Aimbot On/Off Keybind", "AimKey", "KeyCode name, e.g. E", function(t)
             if not pcall(function() return Enum.KeyCode[t] end) or Enum.KeyCode[t] == nil then S.AimKey = "E" notify("Aimbot", "Unknown key, using E") end
