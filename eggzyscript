@@ -200,7 +200,7 @@ local Config = {
     BuildNote = "v1.7.350-anticheat-evasion",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 446 },
+    Version = { Tweaks = 447 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -37736,7 +37736,9 @@ Config.RellFarm = {
     KageWait     = 4,      -- seconds after the kage call before the first amount check (uncalibrated)
     SecondCheckWait = 5,   -- seconds between the first amount check (the label shows 0 right after loading) and the second one, which is the real amount and the baseline (uncalibrated)
     UnreadableMax = 30,    -- seconds the amount may stay unreadable before the farm stops
-    RiseTimeout  = 1800,   -- seconds to wait for the amount to rise before the farm stops (uncalibrated)
+    RiseTimeout  = 660,    -- seconds (11 minutes) to wait for the amount to rise; after that the farm leaves and creates a new private server instead of waiting on
+    MaxStalls    = 5,      -- this many 11-minute waits in a row with no rise stops the farm (the label may not be the Rell Coins amount, or the village/kage steps failed)
+    Stalls       = 0,
     HopWait      = 40,     -- seconds to wait for the teleport after createprivateserver (uncalibrated)
     ResumeFile   = "EggzyRellFarm.txt",
     ResumeWindow = 300,
@@ -37918,19 +37920,28 @@ function T3.rellRun(rounds, resumed)
         local baseline = readAmount()
         if not (on() and baseline) then break end
         say("check 2: you have " .. string.format("%.0f", baseline) .. " (check 1 read " .. string.format("%.0f", first) .. "), waiting for it to rise")
-        local risen = false
+        local risen, stalled = false, false
         local tw = os.clock()
-        while on() and not risen do
+        while on() and not risen and not stalled do
             task.wait(R.Poll)
             local n = T3.rellCoins()
             if n and n > baseline then
                 risen = true
+                R.Stalls = 0
                 R.Rounds = R.Rounds + 1
                 say("amount rose to " .. string.format("%.0f", n) .. " (round " .. R.Rounds .. " done)")
             elseif os.clock() - tw > R.RiseTimeout then
-                say("stopped: the amount did not rise within " .. R.RiseTimeout .. " s")
-                State.RellFarm = false
+                stalled = true
             end
+        end
+        if stalled and on() then
+            R.Stalls = R.Stalls + 1
+            if R.Stalls >= R.MaxStalls then
+                say("stopped: the amount did not rise in " .. R.MaxStalls .. " servers in a row (" .. math.floor(R.RiseTimeout / 60) .. " min each)")
+                State.RellFarm = false
+                break
+            end
+            say("no rise in " .. math.floor(R.RiseTimeout / 60) .. " min, leaving for a new private server (" .. R.Stalls .. " of " .. R.MaxStalls .. " without a rise)")
         end
         needHop = true
     end
