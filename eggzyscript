@@ -200,7 +200,7 @@ local Config = {
     BuildNote = "v1.7.350-anticheat-evasion",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 447 },
+    Version = { Tweaks = 448 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -13801,6 +13801,16 @@ end)()
     local HttpService = game:GetService("HttpService")
     local StarterGui = game:GetService("StarterGui")
     local S = { antiAfk = false, quick = false, hide = false, cpu = false, transp = 0, showUser = true, showFps = false, showPing = false, fps = 240 }
+    -- Show User is remembered between runs in its own file (not in the named configs): only a click on the switch changes it
+    local SHOWUSER_FILE = "EggzyHub_ShowUser.txt"
+    local function readShowUserPref()
+        local okR, raw = pcall(function() if isfile and readfile and isfile(SHOWUSER_FILE) then return readfile(SHOWUSER_FILE) end end)
+        local d = okR and raw and tostring(raw):match("%d") or nil
+        if d == "0" then return false elseif d == "1" then return true end
+        return nil
+    end
+    local function writeShowUserPref(v) pcall(function() if writefile then writefile(SHOWUSER_FILE, v and "1" or "0") end end) end
+    do local pref = readShowUserPref(); if pref ~= nil then S.showUser = pref end end
     local quickConn, blackGui
     local promptBackup = setmetatable({}, { __mode = "k" })
     local hiddenBillboards = setmetatable({}, { __mode = "k" })
@@ -14420,7 +14430,7 @@ end)()
     local colLeft, colRight = makeColumn(1), makeColumn(2)
     local cardApp, bodyApp = createCard(colLeft, "Appearance", 1)
     ui.transp = createSliderRow(bodyApp, "Transparency", 0, 1, 0.05, 2, function() return S.transp end, setTransparency, 2)
-    createToggle(bodyApp, "Show User", 3, function() return S.showUser end, setShowUser)
+    createToggle(bodyApp, "Show User", 3, function() return S.showUser end, function(v) setShowUser(v); writeShowUserPref(v) end)
     createToggle(bodyApp, "Show FPS", 4, function() return S.showFps end, setShowFps)
     createToggle(bodyApp, "Show Ping", 5, function() return S.showPing end, setShowPing)
 
@@ -14509,7 +14519,11 @@ end)()
     ui.cfgList = refreshList
 
     if autoLoad then
-        task.defer(function() pcall(loadLast) end)
+        task.defer(function()
+            pcall(loadLast)
+            local pref = readShowUserPref() -- the remembered Show User choice wins over the auto-loaded config
+            if pref ~= nil then setShowUser(pref); for _, refresh in pairs(ui) do pcall(refresh) end end
+        end)
     end
 end)()
 
@@ -14868,6 +14882,13 @@ T3.makeEggzyUI = function()
         function C:Toggle(o)
             o = o or {}
             local state = (o.Value == true) or (o.Default == true)
+            local isShowUser = o.Flag == "Show_User"
+            local SHOWUSER_FILE = "EggzyHub_ShowUser.txt"
+            if isShowUser then -- remembered between runs; only a click on the switch changes it
+                local okR, raw = pcall(function() if isfile and readfile and isfile(SHOWUSER_FILE) then return readfile(SHOWUSER_FILE) end end)
+                local d = okR and raw and tostring(raw):match("%d") or nil
+                if d == "0" then state = false elseif d == "1" then state = true end
+            end
             local desc = o.Desc
             local row = new("TextButton", {
                 Size = UDim2.new(1, 0, 0, desc and 52 or 36), BackgroundColor3 = T.Surface, BackgroundTransparency = 0.15, BorderSizePixel = 0,
@@ -14903,7 +14924,10 @@ T3.makeEggzyUI = function()
                 render()
                 if doFire and (changed or doFire == "force") then fire(o.Callback, state) end
             end
-            row.MouseButton1Click:Connect(function() set(not state, true) end)
+            row.MouseButton1Click:Connect(function()
+                set(not state, true)
+                if isShowUser then pcall(function() if writefile then writefile(SHOWUSER_FILE, state and "1" or "0") end end) end
+            end)
             row.MouseEnter:Connect(function() row.BackgroundColor3 = T.SurfaceHover end)
             row.MouseLeave:Connect(function() row.BackgroundColor3 = T.Surface end)
             local methods = {}
@@ -14914,7 +14938,7 @@ T3.makeEggzyUI = function()
             function methods:Destroy() row:Destroy() end
             local E = makeElement(methods, function() return state end, set)
             if o.Flag then flags[o.Flag] = { get = function() return state end, set = function(v) set(v, true) end } end
-            if state then fire(o.Callback, state) end -- only a default-ON toggle needs its callback run to bring the feature in line
+            if state or (isShowUser and o.Value == true) then fire(o.Callback, state) end -- only a default-ON toggle needs its callback run to bring the feature in line
             return E
         end
 
