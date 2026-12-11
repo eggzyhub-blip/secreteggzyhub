@@ -200,7 +200,7 @@ local Config = {
     BuildNote = "v1.7.350-anticheat-evasion",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 450 },
+    Version = { Tweaks = 451 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -7751,7 +7751,7 @@ pageTitle.Parent = topBar
 
 local hideHint = Instance.new("TextLabel")
 hideHint.Size = UDim2.fromOffset(140, 48)
-hideHint.Position = UDim2.new(1, -180, 0, 0)
+hideHint.Position = UDim2.new(1, -214, 0, 0) -- clear of the minimize and close buttons
 hideHint.BackgroundTransparency = 1
 hideHint.Text = "RShift/Insert hide"
 hideHint.TextColor3 = Theme.TextMuted
@@ -37684,6 +37684,62 @@ closeBtn.TextSize = 16
 closeBtn.ZIndex = 5
 closeBtn.Parent = topBar
 Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 5)
+
+-- Minimize ("-" left of the X): hides the hub window and leaves a small EGGZY button on screen that brings it back (the toggle key and !ui also work)
+do
+    local minBtn = Instance.new("TextButton")
+    minBtn.Name = "MinimizeHub"
+    minBtn.Size = UDim2.fromOffset(28, 22)
+    minBtn.Position = UDim2.new(1, -72, 0, 13)
+    minBtn.BackgroundColor3 = Theme.Surface
+    minBtn.BackgroundTransparency = 0.2
+    minBtn.Text = "-"
+    minBtn.TextColor3 = Theme.Text
+    minBtn.Font = Enum.Font.GothamBold
+    minBtn.TextSize = 18
+    minBtn.AutoButtonColor = false
+    minBtn.ZIndex = 5
+    minBtn.Parent = topBar
+    Instance.new("UICorner", minBtn).CornerRadius = UDim.new(0, 5)
+
+    local restore = Instance.new("TextButton")
+    restore.Name = "RestoreHub"
+    restore.Size = UDim2.fromOffset(74, 30)
+    restore.Position = UDim2.new(0, 10, 0.5, -15)
+    restore.BackgroundColor3 = Theme.Surface
+    restore.BackgroundTransparency = 0.1
+    restore.Text = "EGGZY"
+    restore.TextColor3 = Theme.Accent
+    restore.Font = Enum.Font.GothamBold
+    restore.TextSize = 13
+    restore.AutoButtonColor = false
+    restore.Visible = false
+    restore.ZIndex = 50
+    restore.Parent = gui
+    Instance.new("UICorner", restore).CornerRadius = UDim.new(0, 8)
+    local rStroke = Instance.new("UIStroke")
+    rStroke.Color = Theme.Accent
+    rStroke.Thickness = 1
+    rStroke.Transparency = 0.4
+    rStroke.Parent = restore
+
+    local minimized = false
+    local function sync() restore.Visible = minimized and not main.Visible end
+    minBtn.MouseButton1Click:Connect(function()
+        minimized = true
+        main.Visible = false
+        sync()
+    end)
+    restore.MouseButton1Click:Connect(function()
+        minimized = false
+        main.Visible = true
+        sync()
+    end)
+    track(main:GetPropertyChangedSignal("Visible"):Connect(function()
+        if main.Visible then minimized = false end -- opened by the key, !ui or the restore button: the chip goes away
+        sync()
+    end))
+end
 
 T3.unloadHub = function()
     Alive = false
