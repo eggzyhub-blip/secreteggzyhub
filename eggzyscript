@@ -200,7 +200,7 @@ local Config = {
     BuildNote = "v1.7.350-anticheat-evasion",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 457 },
+    Version = { Tweaks = 458 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -13361,7 +13361,7 @@ local chessPage = createPage("Chess")
     -- the best line for `state` from the online sources, or nil and the reason. Cached per position.
     -- All enabled sources are asked at the same time (the old one-after-another order could take 3 x Timeout). Preference is lichess > chessdb.cn > chess-api: the first source in that
     -- order that has answered wins and the rest are not waited for; a source that has not answered after PreferWait seconds is passed over if a lower one already has an answer.
-    function ON.line(state)
+    function ON.lineRaw(state)
         local cfg = Config.Chess.Online
         if not cfg.Enabled then return nil, "off" end
         local fen = Chess.ToFEN(state)
@@ -13563,6 +13563,36 @@ local chessPage = createPage("Chess")
     -- Two stages so the outline appears fast: a short search (Config.Chess.ESPQuickTime) is drawn at once, then a deeper one (ESPTimeBudget) replaces it when it finishes.
     -- A position change cancels the search in flight (Chess.CancelSearch) and the finished answer is dropped if the game moved on while it ran.
     local espRun, espStarted = 0, 0
+    -- Online sources only see a bare FEN, so they can recommend a move that repeats a position of the game (a draw when it is the third time). Every online answer goes through this
+    -- check: if its first move re-creates an earlier position of the game, the built-in search (which sees the game history and counts repeats as draws, so it avoids them when ahead)
+    -- is asked, and its move replaces the online one when that one does not repeat. When the search also repeats (a draw is the best it finds), the online move stays.
+    local function repeatCount(state, move)
+        local st = Chess._internal.cloneState(state)
+        Chess.ApplyMove(st, move)
+        local key = Chess.PositionKey(st)
+        local n = 0
+        for _, hs in ipairs(gameHistory) do
+            if Chess.PositionKey(hs) == key then n = n + 1 end
+        end
+        return n
+    end
+    function ON.line(state)
+        local pv, info = ON.lineRaw(state)
+        if not (pv and pv[1]) then return pv, info end
+        local okC, n = pcall(repeatCount, state, pv[1])
+        if not (okC and n >= 1) then return pv, info end
+        local fen0 = Chess.ToFEN(state)
+        local okL, lpv = pcall(bestLineFromHere, 2.0, true)
+        if Chess.ToFEN(chessState) ~= fen0 then return pv, info end -- the game moved on while searching: the caller discards this answer anyway
+        if okL and lpv and lpv[1] then
+            local okN, n2 = pcall(repeatCount, state, lpv[1])
+            if okN and n2 == 0 then
+                return lpv, "built-in search (" .. tostring(info) .. " would repeat a position" .. (n >= 2 and ", a threefold repetition" or "") .. ")"
+            end
+        end
+        return pv, info
+    end
+
     local function updateBestPlayESP()
         if not Config.Chess.BestPlayESP then return end
         if espBusy and os.clock() - espStarted < 40 then return end -- a run that never finished for 40 s is treated as dead so it cannot block the ESP for good
