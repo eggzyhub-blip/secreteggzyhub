@@ -200,7 +200,7 @@ local Config = {
     BuildNote = "v1.7.350-anticheat-evasion",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 451 },
+    Version = { Tweaks = 456 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -8140,6 +8140,18 @@ do
 end
 main.Visible = true
 if Config.Game == "throwfood" or Config.Game == "snipe" then gui.Enabled = false end -- Throw Food / Snipe For Animals: only the script's own window is shown (gui is re-enabled if that script fails to load)
+do -- first run: no saved language yet, so the hub window stays hidden until the picker (built by the language module at the end of the script) has been answered
+    local okF, raw = pcall(function() if isfile and readfile and isfile("EggzyHub_Language.txt") then return readfile("EggzyHub_Language.txt") end end)
+    local saved = okF and raw and tostring(raw):match("[%w%-]+") or nil
+    local genv = {}
+    pcall(function() genv = getgenv() end)
+    local jid = tostring(game.JobId)
+    local autoRun = genv.EggzyPayloadJob == jid or genv.EggzyCollectorJob == jid or genv.EggzySpinPayloadJob == jid or genv.EggzyRellFarmResume ~= nil
+    if not saved and not autoRun then
+        T3.langHold = { active = true, desired = { [gui] = gui.Enabled } }
+        gui.Enabled = false
+    end
+end
 local ShindoOnlyPages = { Auto = true, Scrolls = true, Spinner = true, Misc = true }
 -- Each game family's pages show ONLY in that game -- "unknown" (unsupported game) is no longer a
 -- blanket fallback that shows every game-specific page; it shows generic pages (Home/Player/ESP)
@@ -14352,8 +14364,41 @@ end)()
 
     -- ---------------- config files ----------------
     local CFG_DIR = "EggzyHub_configs"
-    local LAST_FILE, AUTO_FILE = CFG_DIR .. "/LastConfig.txt", CFG_DIR .. "/AutoLoad.txt"
-    local function ensureDir() pcall(function() if makefolder and isfolder and not isfolder(CFG_DIR) then makefolder(CFG_DIR) end end) end
+    -- the "last config" and "auto load" markers live in the workspace root and each config is also kept as a flat file, so an executor whose folder functions are
+    -- missing or odd (Delta) still saves and loads; the old in-folder marker files are still read
+    local LAST_FILE, AUTO_FILE = "EggzyHub_LastConfig.txt", "EggzyHub_AutoLoad.txt"
+    local OLD_LAST, OLD_AUTO = CFG_DIR .. "/LastConfig.txt", CFG_DIR .. "/AutoLoad.txt"
+    local INDEX_FILE = "EggzyHub_cfg_index.json"
+    local function flatPath(name) return "EggzyHub_cfg_" .. name .. ".json" end
+    local function folderPath(name) return CFG_DIR .. "/" .. name .. ".json" end
+    local function fileExists(path) local ok, r = pcall(function() return isfile and isfile(path) end) return ok and r == true end
+    local function ensureDir()
+        pcall(function()
+            if not makefolder then return end
+            if isfolder then
+                if not isfolder(CFG_DIR) then makefolder(CFG_DIR) end
+            else
+                makefolder(CFG_DIR)
+            end
+        end)
+    end
+    local function readIndex()
+        local okR, raw = pcall(function() if fileExists(INDEX_FILE) then return readfile(INDEX_FILE) end end)
+        local okD, data = pcall(function() return HttpService:JSONDecode(raw) end)
+        return (okR and okD and type(data) == "table") and data or {}
+    end
+    local function writeIndex(list) pcall(function() writefile(INDEX_FILE, HttpService:JSONEncode(list)) end) end
+    local function indexAdd(name)
+        local list = readIndex()
+        for _, n in ipairs(list) do if n == name then return end end
+        list[#list + 1] = name
+        writeIndex(list)
+    end
+    local function indexRemove(name)
+        local list, out = readIndex(), {}
+        for _, n in ipairs(list) do if n ~= name then out[#out + 1] = n end end
+        writeIndex(out)
+    end
     local function cleanName(n) return (tostring(n or ""):gsub("[^%w_%- ]", ""):match("^%s*(.-)%s*$")) end
     local function listConfigs()
         local out = {}
@@ -14365,6 +14410,12 @@ end)()
                     if n then out[#out + 1] = n end
                 end
             end
+        end
+        -- names the executor's listfiles cannot show (no listfiles, or flat files) come from the index
+        local seen = {}
+        for _, n in ipairs(out) do seen[n] = true end
+        for _, n in ipairs(readIndex()) do
+            if type(n) == "string" and not seen[n] and (fileExists(folderPath(n)) or fileExists(flatPath(n))) then out[#out + 1] = n; seen[n] = true end
         end
         table.sort(out)
         return out
@@ -14392,7 +14443,8 @@ end)()
     end
     local function readConfig(name)
         if not (isfile and readfile) then error("readfile is not available") end
-        local path = CFG_DIR .. "/" .. name .. ".json"
+        local path = folderPath(name)
+        if not isfile(path) then path = flatPath(name) end
         if not isfile(path) then error("config file not found: " .. name) end
         return HttpService:JSONDecode(readfile(path))
     end
@@ -14433,6 +14485,7 @@ end)()
     createToggle(bodyApp, "Show User", 3, function() return S.showUser end, function(v) setShowUser(v); writeShowUserPref(v) end)
     createToggle(bodyApp, "Show FPS", 4, function() return S.showFps end, setShowFps)
     createToggle(bodyApp, "Show Ping", 5, function() return S.showPing end, setShowPing)
+    createButtonRow(bodyApp, "Language", 6, function() if T3.langOpen then T3.langOpen() else notify("Language", "Not loaded yet") end end)
 
     local cardKeys, bodyKeys = createCard(colLeft, "Keybinds", 2)
     ui.key = createKeybindRow(bodyKeys, "Toggle UI", function() return Config.ToggleKey end, function(k) Config.ToggleKey = k end, 1)
@@ -14450,15 +14503,23 @@ end)()
     local selected
     local function currentName() local n = cleanName(nameBox.Text); return n ~= "" and n or "EggzyHub" end
     local function saveConfig(name, data)
-        ensureDir()
         if not writefile then error("writefile is not available") end
-        writefile(CFG_DIR .. "/" .. name .. ".json", HttpService:JSONEncode(data))
+        local text = HttpService:JSONEncode(data)
+        ensureDir()
+        local okF = pcall(writefile, folderPath(name), text)
+        if not (okF and fileExists(folderPath(name))) then
+            -- the folder write did not work on this executor: keep it as a flat file in the workspace root
+            local okFlat, errFlat = pcall(writefile, flatPath(name), text)
+            if not okFlat then error("could not write the config: " .. tostring(errFlat)) end
+        end
+        indexAdd(name)
         pcall(writefile, LAST_FILE, name)
     end
     local refreshList
     createButtonRow(bodyCfg, "Save Config", 2, function()
         local name = currentName()
-        saveConfig(name, collect())
+        local okS, errS = pcall(saveConfig, name, collect())
+        if not okS then notify("Config", "Save failed: " .. tostring(errS):sub(1, 90)) return end
         selected = name
         if refreshList then refreshList() end
         notify("Config", "Saved " .. name)
@@ -14470,33 +14531,45 @@ end)()
     createButtonRow(bodyCfg, "Refresh Config List", 4, function() refreshList(); notify("Config", "Refreshed") end)
     createButtonRow(bodyCfg, "Load Selected Config", 5, function()
         if not selected then notify("Config", "No config selected") return end
-        applyData(readConfig(selected))
+        local okL, errL = pcall(function() applyData(readConfig(selected)) end)
+        if not okL then notify("Config", "Load failed: " .. tostring(errL):sub(1, 90)) return end
         pcall(function() writefile(LAST_FILE, selected) end)
         notify("Config", "Loaded " .. selected)
     end)
     createButtonRow(bodyCfg, "Delete Selected Config", 6, function()
         if not selected then notify("Config", "No config selected") return end
-        if delfile and isfile and isfile(CFG_DIR .. "/" .. selected .. ".json") then delfile(CFG_DIR .. "/" .. selected .. ".json") else notify("Config", "Could not delete " .. selected) return end
-        notify("Config", "Deleted " .. selected)
+        local removed = false
+        for _, path in ipairs({ folderPath(selected), flatPath(selected) }) do
+            if delfile and fileExists(path) and pcall(delfile, path) then removed = true end
+        end
+        indexRemove(selected)
+        if not removed then notify("Config", "Could not delete the file for " .. selected .. " (removed from the list)") else notify("Config", "Deleted " .. selected) end
         selected = nil
         refreshList()
     end)
     local autoLoad = false
-    pcall(function() autoLoad = isfile ~= nil and isfile(AUTO_FILE) end)
+    pcall(function() autoLoad = fileExists(AUTO_FILE) or fileExists(OLD_AUTO) end)
     createToggle(bodyCfg, "Enable Auto Load", 7, function() return autoLoad end, function(v)
         autoLoad = v
-        ensureDir()
-        if v then pcall(writefile, AUTO_FILE, "1") elseif delfile then pcall(function() if isfile(AUTO_FILE) then delfile(AUTO_FILE) end end) end
+        if v then
+            pcall(writefile, AUTO_FILE, "1")
+        elseif delfile then
+            for _, f in ipairs({ AUTO_FILE, OLD_AUTO }) do pcall(function() if fileExists(f) then delfile(f) end end) end
+        end
     end)
     local function loadLast()
-        local okR, last = pcall(function() return isfile and isfile(LAST_FILE) and readfile(LAST_FILE) or nil end)
+        local okR, last = pcall(function()
+            if fileExists(LAST_FILE) then return readfile(LAST_FILE) end
+            if fileExists(OLD_LAST) then return readfile(OLD_LAST) end
+        end)
         last = okR and last and cleanName(last) or nil
         if not last or last == "" then return false, "No last config" end
         applyData(readConfig(last))
         return true, last
     end
     createButtonRow(bodyCfg, "Load Last Config", 8, function()
-        local okL, info = loadLast()
+        local okLL, okL, info = pcall(loadLast)
+        if not okLL then notify("Config", "Load failed: " .. tostring(okL):sub(1, 90)) return end
         notify("Config", okL and ("Loaded " .. info) or info)
     end)
     createButtonRow(bodyCfg, "Export Config", 9, function()
@@ -14509,7 +14582,8 @@ end)()
         if raw == "" then notify("Config", "Paste an exported config first") return end
         local okD, data = pcall(function() return HttpService:JSONDecode(raw) end)
         if not okD then notify("Config", "Invalid config") return end
-        applyData(data)
+        local okA, errA = pcall(applyData, data)
+        if not okA then notify("Config", "Import failed: " .. tostring(errA):sub(1, 90)) return end
         local name = currentName()
         pcall(saveConfig, name, collect())
         selected = name
@@ -15762,6 +15836,17 @@ T3.makeEggzyUI = function()
             pcall(makefolder, "WindUI/" .. folder)
             pcall(makefolder, cfgDir)
         end
+        -- flat copies in the workspace root plus an index, for executors whose folder functions are missing or odd (Delta)
+        local flatKey = tostring(folder):gsub("[^%w_%-]", "_")
+        local idxFile = "EggzyUI_cfg_index_" .. flatKey .. ".json"
+        local function flatOf(n) return "EggzyUI_cfg_" .. flatKey .. "_" .. n .. ".json" end
+        local function exists(path) local ok, r = pcall(function() return isfile and isfile(path) end) return ok and r == true end
+        local function readIdx()
+            local okR, raw = pcall(function() if exists(idxFile) then return readfile(idxFile) end end)
+            local okD, data = pcall(function() return HttpService:JSONDecode(raw) end)
+            return (okR and okD and type(data) == "table") and data or {}
+        end
+        local function writeIdx(list) pcall(function() writefile(idxFile, HttpService:JSONEncode(list)) end) end
         Win.ConfigManager = {}
         function Win.ConfigManager:AllConfigs()
             ensureDirs()
@@ -15774,6 +15859,11 @@ T3.makeEggzyUI = function()
                         if n then out[#out + 1] = n end
                     end
                 end
+            end
+            local seen = {}
+            for _, n in ipairs(out) do seen[n] = true end
+            for _, n in ipairs(readIdx()) do
+                if type(n) == "string" and not seen[n] and (exists(cfgDir .. "/" .. n .. ".json") or exists(flatOf(n))) then out[#out + 1] = n; seen[n] = true end
             end
             table.sort(out)
             return out
@@ -15790,11 +15880,21 @@ T3.makeEggzyUI = function()
                     local ok, v = pcall(f.get)
                     if ok then data[flag] = v end
                 end
-                writefile(path, HttpService:JSONEncode(data))
+                local text = HttpService:JSONEncode(data)
+                local okF = pcall(writefile, path, text)
+                if not (okF and exists(path)) then
+                    local okFlat, errFlat = pcall(writefile, flatOf(name), text)
+                    if not okFlat then error("could not write the config: " .. tostring(errFlat)) end
+                end
+                local list, have = readIdx(), false
+                for _, n in ipairs(list) do if n == name then have = true end end
+                if not have then list[#list + 1] = name; writeIdx(list) end
             end
             function C:Load()
-                if not (fileOk(isfile) and isfile(path)) then error("config file not found: " .. name) end
-                local data = HttpService:JSONDecode(readfile(path))
+                local usePath = path
+                if not exists(usePath) then usePath = flatOf(name) end
+                if not exists(usePath) then error("config file not found: " .. name) end
+                local data = HttpService:JSONDecode(readfile(usePath))
                 if type(data) ~= "table" then error("config file is not valid") end
                 for flag, v in pairs(data) do
                     local f = flags[flag]
@@ -15802,7 +15902,14 @@ T3.makeEggzyUI = function()
                 end
             end
             function C:Delete()
-                if fileOk(delfile) and fileOk(isfile) and isfile(path) then delfile(path) else error("could not delete " .. name) end
+                local removed = false
+                for _, f in ipairs({ path, flatOf(name) }) do
+                    if fileOk(delfile) and exists(f) and pcall(delfile, f) then removed = true end
+                end
+                local out = {}
+                for _, n in ipairs(readIdx()) do if n ~= name then out[#out + 1] = n end end
+                writeIdx(out)
+                if not removed then error("could not delete " .. name) end
             end
             return C
         end
@@ -23674,6 +23781,10 @@ v40:Toggle({
     end
 end
 })
+v40:Button({
+    Title = "Language",
+    Callback = function() if T3.langOpen then T3.langOpen() end end
+})
 v40:Toggle({
     Title = "Show FPS",
     Value = false,
@@ -24794,6 +24905,7 @@ local EggzyLib = (function()
                 Title = "Show User", Value = true, Flag = "Show_User",
                 Callback = function(v) if v then Win.User:Enable() else Win.User:Disable() end end,
             })
+            ap:Button({ Title = "Language", Callback = function() if T3.langOpen then T3.langOpen() end end })
             local fpsTag, pingTag
             local frames, lastT = 0, os.clock()
             keepConn(RunService.RenderStepped:Connect(function()
@@ -38400,6 +38512,476 @@ do
         end
     end)
 end
+
+-- ===================== LANGUAGE (first-run picker + whole-script translation) =====================
+-- First run (no EggzyHub_Language.txt in the workspace): a window lists the languages; the choice is saved and every text of the hub (and of the embedded
+-- Throw Food / Snipe windows) is translated into it. Settings > Appearance > Language reopens the picker. English = no translation.
+-- How: each TextLabel / TextButton / TextBox placeholder under the hub's ScreenGuis is hooked; its original English text is sent in batches to Google's public translate
+-- endpoint through the executor's request function (no key), the answer is cached in EggzyHub_lang_<code>.json so each text is looked up once, and numbers and
+-- game/brand words are masked as [n] tokens so they survive. NOT VERIFIED in game: needs an executor whose request() can reach translate.googleapis.com.
+-- Not translated: Roblox notifications and chat text sent by the hub, the player's own names, text the hub never shows in a label.
+;(function()
+    local HttpService = game:GetService("HttpService")
+    local StarterGui = game:GetService("StarterGui")
+    local LANG_FILE = "EggzyHub_Language.txt"
+    local LANGS = {
+        { "en", "English" }, { "es", "Español" }, { "pt", "Português" }, { "fr", "Français" }, { "de", "Deutsch" }, { "it", "Italiano" },
+        { "nl", "Nederlands" }, { "pl", "Polski" }, { "tr", "Türkçe" }, { "ru", "Русский" }, { "uk", "Українська" }, { "ar", "العربية" },
+        { "hi", "हिन्दी" }, { "id", "Bahasa Indonesia" }, { "ms", "Bahasa Melayu" }, { "vi", "Tiếng Việt" }, { "th", "ไทย" }, { "ja", "日本語" },
+        { "ko", "한국어" }, { "zh-CN", "简体中文" }, { "zh-TW", "繁體中文" }, { "tl", "Filipino" }, { "cs", "Čeština" }, { "ro", "Română" },
+        { "sv", "Svenska" }, { "hu", "Magyar" }, { "el", "Ελληνικά" },
+    }
+    local VALID = {}
+    for _, l in ipairs(LANGS) do VALID[l[1]] = l[2] end
+    -- words that stay as they are in every language (brand and game terms the hub uses)
+    local PROTECT = { "Eggzy", "Shindo", "Rell", "Ryo", "Kage", "Roblox", "Rivals", "ESP", "FPS", "Ping", "Aimbot", "MM2", "Discord", "Webhook", "AFK", "CPU", "Blaze", "Ember", "WrenchSpy" }
+    local ROOTS = { EggzyHub = true, EggzyUI = true, EggzyMM2Bar = true, EggzySpinOff = true, EggzyDiscordInvite = true }
+
+    local L = { code = "en", cache = {}, dirty = false, hooked = setmetatable({}, { __mode = "k" }), waiters = {}, order = {}, hi = {}, roots = {}, disabled = false }
+    T3.lang = L
+
+    local function note(text)
+        pcall(function() StarterGui:SetCore("SendNotification", { Title = "Language", Text = text, Duration = 6 }) end)
+    end
+    local function readFile(path)
+        local ok, raw = pcall(function() if isfile and readfile and isfile(path) then return readfile(path) end end)
+        return ok and raw or nil
+    end
+    local function writeFile(path, text) pcall(function() if writefile then writefile(path, text) end end) end
+    local function cacheFile(code) return "EggzyHub_lang_" .. code .. ".json" end
+
+    -- ---------------- masking ----------------
+    local function mask(text)
+        if type(text) ~= "string" or #text < 2 or #text > 300 then return nil end
+        if not text:find("%a") then return nil end
+        if text == LocalPlayer.Name or text == LocalPlayer.DisplayName or text:sub(1, 1) == "@" then return nil end
+        local _, nonAscii = text:gsub("[\128-\255]", "")
+        if nonAscii > #text / 3 then return nil end
+        local toks = {}
+        local function put(s) toks[#toks + 1] = s; return "[" .. #toks .. "]" end
+        local out = text:gsub("%d+", put)
+        for _, w in ipairs(PROTECT) do out = out:gsub("%f[%w]" .. w .. "%f[%W]", put) end
+        local letters = out:gsub("%[%d+%]", "")
+        if not letters:find("%a") then return nil end
+        return out, toks
+    end
+    local function unmask(tr, toks)
+        local count = 0
+        local res = tr:gsub("%[%s*(%d+)%s*%]", function(n)
+            local t = toks[tonumber(n)]
+            if t then count = count + 1; return t end
+        end)
+        if count ~= #toks then return nil end
+        return res
+    end
+
+    -- ---------------- applying ----------------
+    local function showInst(inst, rec, translated, toks)
+        local final = translated and unmask(translated, toks) or nil
+        if not final or final == "" then final = rec.orig end
+        if inst[rec.prop] ~= rec.orig and inst[rec.prop] ~= rec.shown then return end -- the hub changed it meanwhile; its own signal handles that
+        if final == rec.orig then rec.shown = nil return end
+        rec.shown = final
+        pcall(function() inst[rec.prop] = final end)
+    end
+    local function translateInst(inst, rec)
+        if L.code == "en" then return end
+        local masked, toks = mask(rec.orig)
+        if not masked then return end
+        local tr = L.cache[masked]
+        if tr then
+            showInst(inst, rec, tr, toks)
+            return
+        end
+        local w = L.waiters[masked]
+        if not w then
+            w = {}
+            L.waiters[masked] = w
+            -- texts that are on screen right now are looked up first
+            local visible = true
+            local p = inst.Parent
+            while p do
+                if p:IsA("GuiObject") and not p.Visible then visible = false break end
+                if p:IsA("ScreenGui") then break end
+                p = p.Parent
+            end
+            if visible and inst:IsA("GuiObject") and not inst.Visible then visible = false end
+            if visible then L.hi[#L.hi + 1] = masked else L.order[#L.order + 1] = masked end
+        end
+        w[#w + 1] = inst
+    end
+    local function propFor(inst)
+        if inst:IsA("TextLabel") or inst:IsA("TextButton") then return "Text" end
+        if inst:IsA("TextBox") then return "PlaceholderText" end
+    end
+    local function hook(inst)
+        if L.hooked[inst] then return end
+        local prop = propFor(inst)
+        if not prop then return end
+        local rec = { prop = prop, orig = inst[prop], shown = nil }
+        L.hooked[inst] = rec
+        rec.conn = inst:GetPropertyChangedSignal(prop):Connect(function()
+            local cur = inst[prop]
+            if cur == rec.shown then return end
+            rec.orig = cur
+            rec.shown = nil
+            translateInst(inst, rec)
+        end)
+        translateInst(inst, rec)
+    end
+    -- first run: every hub window stays hidden (Enabled forced false, the value the script wanted is remembered) until a language is picked
+    local hold = T3.langHold
+    local heldDesired, heldConn = hold and hold.desired or {}, {}
+    local function holdRoot(root)
+        if not hold or not hold.active or heldConn[root] then return end
+        if heldDesired[root] == nil or root.Enabled then heldDesired[root] = root.Enabled end
+        local forcing = false
+        local function force() forcing = true; pcall(function() root.Enabled = false end); forcing = false end
+        force()
+        heldConn[root] = root:GetPropertyChangedSignal("Enabled"):Connect(function()
+            if forcing or not hold.active then return end
+            heldDesired[root] = root.Enabled
+            if root.Enabled then force() end
+        end)
+    end
+    local function release()
+        if not hold or not hold.active then return end
+        hold.active = false
+        for root, conn in pairs(heldConn) do
+            pcall(function() conn:Disconnect() end)
+            pcall(function() root.Enabled = heldDesired[root] == true end)
+        end
+    end
+    local function watchRoot(root)
+        if L.roots[root] then return end
+        L.roots[root] = true
+        holdRoot(root)
+        task.spawn(function()
+            local n = 0
+            for _, d in ipairs(root:GetDescendants()) do
+                pcall(hook, d)
+                n = n + 1
+                if n % 250 == 0 then task.wait() end
+            end
+        end)
+        track(root.DescendantAdded:Connect(function(d) pcall(hook, d) end))
+    end
+    local function scanRoots()
+        local okP, parent = pcall(guiParent)
+        if not okP or not parent then return end
+        for _, c in ipairs(parent:GetChildren()) do
+            if c:IsA("ScreenGui") and ROOTS[c.Name] then watchRoot(c) end
+        end
+    end
+
+    -- ---------------- translation requests ----------------
+    local function httpPost(url, body)
+        local req = request or http_request or (syn and syn.request) or (http and http.request)
+        if not req then return nil, "no request function" end
+        local okR, res = pcall(req, { Url = url, Method = "POST", Headers = { ["Content-Type"] = "application/x-www-form-urlencoded" }, Body = body })
+        if not okR then return nil, "request error: " .. tostring(res):sub(1, 80) end
+        if type(res) ~= "table" then return nil, "no response" end
+        local code = tonumber(res.StatusCode or res.status_code or res.Status)
+        local text = res.Body or res.body
+        if (code and code ~= 200) or (not code and res.Success == false) then return nil, "HTTP " .. tostring(code or "?"), code end
+        if type(text) ~= "string" or text == "" then return nil, "empty body" end
+        return text
+    end
+    -- list of strings (no line breaks inside) -> list of translations (same order, nil where missing), or nil + reason
+    local function translateList(list, target)
+        local J = table.concat(list, "\n")
+        local okE, q = pcall(function() return HttpService:UrlEncode(J) end)
+        if not okE then return nil, "could not encode" end
+        local lastWhy = "no host tried"
+        for _, host in ipairs({ "translate.googleapis.com", "translate.google.com" }) do
+            local text, why, code = httpPost("https://" .. host .. "/translate_a/single", "client=gtx&sl=en&dt=t&tl=" .. target .. "&q=" .. q)
+            if text then
+                local okD, data = pcall(function() return HttpService:JSONDecode(text) end)
+                if okD and type(data) == "table" and type(data[1]) == "table" then
+                    local starts, p = {}, 1
+                    for i, s in ipairs(list) do starts[i] = p; p = p + #s + 1 end
+                    local res, pos, li = {}, 1, 1
+                    for _, seg in ipairs(data[1]) do
+                        if type(seg) == "table" and type(seg[1]) == "string" and type(seg[2]) == "string" then
+                            while li < #list and starts[li + 1] <= pos do li = li + 1 end
+                            res[li] = (res[li] or "") .. seg[1]
+                            pos = pos + #seg[2]
+                        end
+                    end
+                    if pos < #J then return nil, "misaligned" end
+                    for i = 1, #list do if res[i] then res[i] = res[i]:gsub("%s+$", "") end end
+                    return res
+                end
+                lastWhy = host .. ": unreadable answer"
+            else
+                lastWhy = host .. ": " .. tostring(why)
+                if code == 429 then return nil, "rate limited", 429 end
+            end
+        end
+        return nil, lastWhy
+    end
+
+    local function saveCache()
+        if not L.dirty or L.code == "en" then return end
+        L.dirty = false
+        local okJ, enc = pcall(function() return HttpService:JSONEncode(L.cache) end)
+        if okJ then writeFile(cacheFile(L.code), enc) end
+    end
+    local function loadCache(code)
+        L.cache = {}
+        L.dirty = false
+        local raw = readFile(cacheFile(code))
+        if raw then
+            local okD, data = pcall(function() return HttpService:JSONDecode(raw) end)
+            if okD and type(data) == "table" then L.cache = data end
+        end
+    end
+
+    local netFails, warned, inflight, pauseUntil = 0, false, 0, 0
+    local function nextBatch()
+        local list, chars = {}, 0
+        while chars < 3800 and #list < 80 do
+            local src = #L.hi > 0 and L.hi or L.order
+            if #src == 0 then break end
+            local m = table.remove(src, 1)
+            if L.waiters[m] then list[#list + 1] = m; chars = chars + #m + 1 end
+        end
+        return list
+    end
+    local function runBatch(list)
+        local target = L.code
+        local res, why, code = translateList(list, target)
+        if not res and why == "misaligned" and #list > 1 then
+            res = {}
+            for i, s in ipairs(list) do
+                local r = translateList({ s }, target)
+                res[i] = r and r[1] or nil
+            end
+        end
+        if target ~= L.code then
+            for _, m in ipairs(list) do L.waiters[m] = nil end -- the language changed while waiting: drop this answer
+        elseif res then
+            netFails = 0
+            for i, m in ipairs(list) do
+                local w = L.waiters[m]
+                L.waiters[m] = nil
+                local tr = res[i]
+                if tr and tr ~= "" then
+                    L.cache[m] = tr
+                    L.dirty = true
+                    for _, inst in ipairs(w or {}) do
+                        local rec = L.hooked[inst]
+                        if rec then
+                            local mm, toks = mask(rec.orig)
+                            if mm == m then showInst(inst, rec, tr, toks) end
+                        end
+                    end
+                end
+            end
+        else
+            netFails = netFails + 1
+            for _, m in ipairs(list) do L.order[#L.order + 1] = m end -- try again later
+            if code == 429 then pauseUntil = os.clock() + 20 end
+            if netFails >= 4 then
+                L.disabled = true
+                if not warned then warned = true; note("Translation unavailable (" .. tostring(why) .. "). The script stays in English.") end
+            end
+        end
+    end
+    task.spawn(function()
+        local lastSave = os.clock()
+        while Alive do
+            task.wait(0.1)
+            if L.code ~= "en" and not L.disabled and os.clock() >= pauseUntil then
+                while inflight < 3 and (#L.hi > 0 or #L.order > 0) do
+                    local list = nextBatch()
+                    if #list == 0 then break end
+                    inflight = inflight + 1
+                    task.spawn(function()
+                        pcall(runBatch, list)
+                        inflight = inflight - 1
+                    end)
+                end
+            end
+            if os.clock() - lastSave > 8 then lastSave = os.clock(); saveCache() end
+        end
+        saveCache()
+    end)
+
+    -- ---------------- switching ----------------
+    function L.setLang(code)
+        if not VALID[code] then return end
+        saveCache()
+        -- back to the original English first
+        for inst, rec in pairs(L.hooked) do
+            if rec.shown then
+                local o = rec.orig
+                rec.shown = o
+                pcall(function() inst[rec.prop] = o end)
+                rec.shown = nil
+            end
+        end
+        L.waiters, L.order, L.hi = {}, {}, {}
+        L.code, L.disabled, netFails, warned = code, false, 0, false
+        writeFile(LANG_FILE, code)
+        if code == "en" then L.cache = {} return end
+        loadCache(code)
+        scanRoots()
+        task.spawn(function()
+            local n = 0
+            for inst, rec in pairs(L.hooked) do
+                if inst.Parent then pcall(translateInst, inst, rec) end
+                n = n + 1
+                if n % 250 == 0 then task.wait() end
+            end
+        end)
+    end
+
+    -- ---------------- picker window ----------------
+    local picker
+    function L.openPicker(first)
+        if picker and picker.Parent then picker:Destroy() end
+        local sg = Instance.new("ScreenGui")
+        sg.Name = "EggzyLanguage"
+        sg.ResetOnSpawn = false
+        sg.DisplayOrder = 100
+        sg.IgnoreGuiInset = true
+        sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+        picker = sg
+        local back = Instance.new("TextButton")
+        back.Size = UDim2.fromScale(1, 1)
+        back.BackgroundColor3 = Color3.new(0, 0, 0)
+        back.BackgroundTransparency = 0.45
+        back.Text = ""
+        back.AutoButtonColor = false
+        back.BorderSizePixel = 0
+        back.Parent = sg
+        local win = Instance.new("Frame")
+        win.AnchorPoint = Vector2.new(0.5, 0.5)
+        win.Position = UDim2.fromScale(0.5, 0.5)
+        win.Size = UDim2.fromScale(0.92, 0.9)
+        win.BackgroundColor3 = Theme.Background
+        win.BorderSizePixel = 0
+        win.Parent = back
+        local cons = Instance.new("UISizeConstraint")
+        cons.MaxSize = Vector2.new(470, 560)
+        cons.Parent = win
+        Instance.new("UICorner", win).CornerRadius = UDim.new(0, 10)
+        local st = Instance.new("UIStroke")
+        st.Color = Theme.Accent
+        st.Thickness = 1
+        st.Transparency = 0.5
+        st.Parent = win
+        local function label(text, size, color, font, y, h)
+            local t = Instance.new("TextLabel")
+            t.BackgroundTransparency = 1
+            t.Size = UDim2.new(1, -24, 0, h)
+            t.Position = UDim2.new(0, 12, 0, y)
+            t.Text = text
+            t.TextColor3 = color
+            t.Font = font
+            t.TextSize = size
+            t.TextWrapped = true
+            t.Parent = win
+            return t
+        end
+        label("Select your language", 20, Theme.Text, Enum.Font.GothamBold, 10, 28)
+        label("Elige tu idioma  |  Choisissez votre langue  |  選擇語言  |  Выберите язык", 11, Theme.TextDim, Enum.Font.Gotham, 38, 28)
+        local list = Instance.new("ScrollingFrame")
+        list.Position = UDim2.new(0, 12, 0, 74)
+        list.Size = UDim2.new(1, -24, 1, first and -86 or -128)
+        list.BackgroundTransparency = 1
+        list.BorderSizePixel = 0
+        list.ScrollBarThickness = 4
+        list.AutomaticCanvasSize = Enum.AutomaticSize.Y
+        list.CanvasSize = UDim2.new()
+        list.Parent = win
+        local grid = Instance.new("UIGridLayout")
+        grid.CellSize = UDim2.new(0.5, -4, 0, 40)
+        grid.CellPadding = UDim2.fromOffset(8, 8)
+        grid.SortOrder = Enum.SortOrder.LayoutOrder
+        grid.Parent = list
+        for i, l in ipairs(LANGS) do
+            local b = Instance.new("TextButton")
+            b.LayoutOrder = i
+            b.Text = l[2]
+            b.Font = Enum.Font.GothamMedium
+            b.TextSize = 14
+            b.TextColor3 = Theme.Text
+            b.AutoButtonColor = false
+            b.BorderSizePixel = 0
+            local current = L.code == l[1]
+            b.BackgroundColor3 = current and Theme.Picked or Theme.Surface
+            b.Parent = list
+            Instance.new("UICorner", b).CornerRadius = UDim.new(0, 7)
+            local bs = Instance.new("UIStroke")
+            bs.Color = current and Theme.Accent or Theme.BorderSoft
+            bs.Thickness = 1
+            bs.Transparency = 0.4
+            bs.Parent = b
+            b.MouseEnter:Connect(function() b.BackgroundColor3 = Theme.SurfaceHover or Theme.Picked end)
+            b.MouseLeave:Connect(function() b.BackgroundColor3 = (L.code == l[1]) and Theme.Picked or Theme.Surface end)
+            b.MouseButton1Click:Connect(function()
+                L.setLang(l[1])
+                sg:Destroy()
+                picker = nil
+                release()
+            end)
+        end
+        if not first then
+            local close = Instance.new("TextButton")
+            close.AnchorPoint = Vector2.new(0, 1)
+            close.Position = UDim2.new(0, 12, 1, -12)
+            close.Size = UDim2.new(1, -24, 0, 36)
+            close.Text = "Close"
+            close.Font = Enum.Font.GothamBold
+            close.TextSize = 13
+            close.TextColor3 = Theme.Text
+            close.BackgroundColor3 = Theme.Off
+            close.AutoButtonColor = false
+            close.BorderSizePixel = 0
+            close.Parent = win
+            Instance.new("UICorner", close).CornerRadius = UDim.new(0, 7)
+            close.MouseButton1Click:Connect(function() sg:Destroy(); picker = nil end)
+        end
+        pcall(function() sg.Parent = guiParent() end)
+        if first and not sg.Parent then release() end -- the picker could not be shown: do not keep the hub hidden
+    end
+    T3.langOpen = function() L.openPicker(false) end
+
+    -- ---------------- start ----------------
+    local saved = readFile(LANG_FILE)
+    saved = saved and tostring(saved):match("[%w%-]+") or nil
+    scanRoots()
+    track(guiParent().ChildAdded:Connect(function(c)
+        if c:IsA("ScreenGui") and ROOTS[c.Name] then task.defer(watchRoot, c) end
+    end))
+    if saved and VALID[saved] then
+        print("[EggzyLanguage] saved language: " .. saved .. " (delete EggzyHub_Language.txt, or run ResetUses.lua, to see the picker again)")
+        L.setLang(saved)
+    else
+        local genv = {}
+        pcall(function() genv = getgenv() end)
+        local autoRun = genv.EggzyPayloadJob == tostring(game.JobId) or genv.EggzyCollectorJob == tostring(game.JobId)
+            or genv.EggzySpinPayloadJob == tostring(game.JobId) or genv.EggzyRellFarmResume ~= nil
+        if not autoRun then
+            task.defer(function()
+                local okP, errP = pcall(L.openPicker, true)
+                if not okP then
+                    warn("[EggzyLanguage] the picker failed to open, showing the hub in English: " .. tostring(errP))
+                    release()
+                end
+            end)
+        else
+            print("[EggzyLanguage] picker skipped: auto-reload run")
+        end
+    end
+    task.spawn(function()
+        while Alive do task.wait(1) end
+        saveCache()
+        if picker then pcall(function() picker:Destroy() end) end
+    end)
+end)()
 
 pcall(T3.collectorResume)
 pcall(T3.rellResume)
