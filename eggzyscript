@@ -200,7 +200,7 @@ local Config = {
     BuildNote = "v1.7.350-anticheat-evasion",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 448 },
+    Version = { Tweaks = 449 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -38099,6 +38099,28 @@ do
         return tostring(name) .. ((version ~= nil and tostring(version) ~= "") and (" " .. tostring(version)) or "")
     end
 
+    -- Translates text to English with Google's public translate endpoint through the executor's request function (no key needed).
+    -- Returns english, detectedLanguage. If the text is already English or the lookup fails, english is the original text (detectedLanguage nil on failure).
+    function T3.toEnglish(text)
+        text = tostring(text or "")
+        if text == "" then return text, "en" end
+        local req = request or http_request or (syn and syn.request) or (http and http.request)
+        if not req then return text, nil end
+        local okE, q = pcall(function() return HttpService:UrlEncode(text) end)
+        if not okE then return text, nil end
+        local okR, res = pcall(req, { Url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&q=" .. q, Method = "GET" })
+        if not okR or type(res) ~= "table" or tonumber(res.StatusCode) ~= 200 or type(res.Body) ~= "string" then return text, nil end
+        local okD, data = pcall(function() return HttpService:JSONDecode(res.Body) end)
+        if not okD or type(data) ~= "table" or type(data[1]) ~= "table" then return text, nil end
+        local parts = {}
+        for _, seg in ipairs(data[1]) do
+            if type(seg) == "table" and type(seg[1]) == "string" then parts[#parts + 1] = seg[1] end
+        end
+        local lang = type(data[3]) == "string" and data[3] or nil
+        if lang == "en" or #parts == 0 then return text, lang end
+        return table.concat(parts), lang
+    end
+
     task.spawn(function()
         -- auto-reload runs after a teleport are not a new execution, so they do not post (same flags the invite popup checks)
         local genv = {}
@@ -38118,7 +38140,31 @@ do
         end)
         local t0 = os.clock()
         while not done and os.clock() - t0 < 4 do task.wait(0.05) end
-        local gameText = string.format("%s (PlaceId %s)", placeName or ("hub detected: " .. tostring(Config.Game)), tostring(game.PlaceId))
+        -- every name in the notice is sent in English: the Roblox place name is translated (4 s at most), the hub's own game name is already English
+        local hubNames = { shindo = "Shindo Life", mm2 = "Murder Mystery 2", blade = "Blade Ball", throwfood = "Throw Food For Animals", snipe = "Snipe For Animals", apl = "Anime Pixel Legends", rivals = "Rivals" }
+        local hubName = hubNames[Config.Game]
+        local englishName, srcLang = placeName, nil
+        if placeName then
+            local tDone = false
+            task.spawn(function()
+                local okT, en, lang = pcall(T3.toEnglish, placeName)
+                if okT then englishName, srcLang = en, lang end
+                tDone = true
+            end)
+            local t1 = os.clock()
+            while not tDone and os.clock() - t1 < 4 do task.wait(0.05) end
+        end
+        local gameText
+        if placeName then
+            gameText = string.format("%s (PlaceId %s)", englishName, tostring(game.PlaceId))
+            if englishName ~= placeName then
+                gameText = gameText .. "\nOriginal: " .. placeName .. (srcLang and (" [" .. srcLang .. "]") or "")
+            elseif srcLang == nil then
+                gameText = gameText .. "\n(translation unavailable, name may not be English)"
+            end
+        else
+            gameText = string.format("hub detected: %s (PlaceId %s)", tostring(hubName or Config.Game), tostring(game.PlaceId))
+        end
         local now = os.time()
         local ok, why = T3.hookSend("Exec", {
             embeds = { {
@@ -38129,6 +38175,7 @@ do
                     { name = "Username", value = LocalPlayer.Name, inline = true },
                     { name = "Display name", value = LocalPlayer.DisplayName, inline = true },
                     { name = "Game", value = gameText, inline = false },
+                    { name = "Hub game", value = tostring(hubName or "not a built-in game (" .. tostring(Config.Game) .. ")"), inline = true },
                     { name = "Executed at", value = string.format("<t:%d:F> (<t:%d:R>)\n%s", now, now, T3.easternStamp(now)), inline = false },
                 },
                 timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ", now),
