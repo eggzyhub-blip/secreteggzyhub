@@ -200,7 +200,7 @@ local Config = {
     BuildNote = "v1.7.350-anticheat-evasion",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 456 },
+    Version = { Tweaks = 457 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -9925,6 +9925,36 @@ local function createValueRow(parent, label, getValue, setValue, step, minV, max
     return valBox
 end
 
+-- Config registry: every on/off switch and number row built by createToggle / createValueRow is recorded under "<page>|<label>", so a saved config can hold
+-- every feature (Money Grind, ESP, farms, ...) and not just the Settings page. Saved by collect() and applied by applyData() in the Settings page.
+do
+    local registry, perKey = {}, {}
+    T3.cfgReg = registry
+    local function pageOf(parent)
+        local p = parent
+        while p and p.Parent do
+            if p.Parent == pageContainer then return p.Name end
+            p = p.Parent
+        end
+        return "?"
+    end
+    local function register(parent, label, entry)
+        local key = pageOf(parent) .. "|" .. tostring(label)
+        perKey[key] = (perKey[key] or 0) + 1
+        if perKey[key] > 1 then key = key .. "#" .. perKey[key] end
+        registry[key] = entry
+    end
+    local origToggle, origValue = createToggle, createValueRow
+    createToggle = function(parent, label, order, getState, setState, gated, desc, labelColor)
+        register(parent, label, { kind = "bool", get = getState, set = setState, gated = gated })
+        return origToggle(parent, label, order, getState, setState, gated, desc, labelColor)
+    end
+    createValueRow = function(parent, label, getValue, setValue, step, minV, maxV, order)
+        register(parent, label, { kind = "num", get = getValue, set = setValue, min = minV, max = maxV })
+        return origValue(parent, label, getValue, setValue, step, minV, maxV, order)
+    end
+end
+
 createNavButton("Home", 1, "⌂")
 local homePage = createPage("Home")
 
@@ -14425,6 +14455,15 @@ end)()
             Transparency = S.transp, ShowUser = S.showUser, ShowFps = S.showFps, ShowPing = S.showPing,
             ToggleUI = Config.ToggleKey.Name, AntiAFK = S.antiAfk, InfiniteJump = State.InfiniteJump == true, QuickInteract = S.quick,
             HidePlayers = S.hide, ReduceCPU = S.cpu, FpsCap = S.fps,
+            Features = (function()
+                local out = {}
+                for key, r in pairs(T3.cfgReg or {}) do
+                    local okG, v = pcall(r.get)
+                    if okG and (type(v) == "boolean" or type(v) == "number") then out[key] = v end
+                end
+                return out
+            end)(),
+            Tools = (T3.toolsCfg and T3.toolsCfg.get()) or nil,
         }
     end
     local function applyData(d)
@@ -14439,6 +14478,28 @@ end)()
         if type(d.HidePlayers) == "boolean" and d.HidePlayers ~= S.hide then setHide(d.HidePlayers) end
         if type(d.ReduceCPU) == "boolean" then setCpu(d.ReduceCPU) end
         if type(d.FpsCap) == "number" then setFps(math.clamp(d.FpsCap, 10, 240)) end
+        if type(d.Tools) == "table" and T3.toolsCfg then pcall(T3.toolsCfg.set, d.Tools) end
+        if type(d.Features) == "table" then
+            -- every feature switch / number row of the hub pages, one per frame so a long list does not freeze the game
+            task.spawn(function()
+                local applied = 0
+                for key, v in pairs(d.Features) do
+                    local r = T3.cfgReg and T3.cfgReg[key]
+                    if r then
+                        pcall(function()
+                            if r.kind == "bool" and type(v) == "boolean" then
+                                if not (r.gated and r.gated()) and r.get() ~= v then r.set(v); applied = applied + 1 end
+                            elseif r.kind == "num" and type(v) == "number" then
+                                if r.min and r.max then v = math.clamp(v, math.min(r.min, r.max), math.max(r.min, r.max)) end
+                                if r.get() ~= v then r.set(v); applied = applied + 1 end
+                            end
+                        end)
+                        task.wait()
+                    end
+                end
+                if applied > 0 then notify("Config", "Applied " .. applied .. " feature settings") end
+            end)
+        end
         for _, refresh in pairs(ui) do pcall(refresh) end
     end
     local function readConfig(name)
@@ -32631,6 +32692,23 @@ end)()
         pcall(function() StarterGui:SetCore("SendNotification", { Title = title, Text = text, Duration = 3 }) end)
     end
     local function conn(sig, f) return track(sig:Connect(function(...) pcall(f, ...) end)) end
+    -- the Settings page's saved configs include these tools settings (ESP, aimbot, trigger bot, crosshair, ...)
+    T3.toolsCfg = {
+        get = function()
+            local t = {}
+            for k, v in pairs(SRAW) do
+                local tv = type(v)
+                if tv == "boolean" or tv == "number" or tv == "string" then t[k] = v end
+            end
+            return t
+        end,
+        set = function(t)
+            for k, v in pairs(t) do
+                if k ~= "CfgVer" and SRAW[k] ~= nil and type(v) == type(SRAW[k]) then S[k] = v end
+            end
+            save()
+        end,
+    }
 
     -- ===== pages =====
     createNavButton("Main", 3, "◆")
