@@ -200,19 +200,34 @@ local Config = {
     BuildNote = "v1.7.350-anticheat-evasion",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 468 },
+    Version = { Tweaks = 472 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
-    Webhooks = {
-        Exec = "https://discord.com/api/webhooks/1578633508551659666/bg0TDJ0LYCsvv9-FuLd3sIpORMO9A7kcdHqrL5N05Kp5oR1VCdgFmqUXpI4jSRGxvvwQ",
-        Events = "",
-        Errors = "",
-        -- Count: one message that is edited every 5 s with how many players are running the script right now.
-        Count = "https://discord.com/api/webhooks/1578636968311660554/-U-3Go2Z_QzxA22p27ABgpGHOlwyGaHjS4arXpSjhzxUx3pa94Tga8LVFolB8KnF-ADO",
-        -- Empty: the first run creates the message, prints its id and saves it in EggzyHub_countid.txt. Paste that id here before you share the script, or every new user creates a message of their own.
-        CountMessageId = "1578639385841242113", -- the message your first run created (from your console log)
-    },
+    -- The two URLs below are stored scrambled (byte values shifted by a running key) so a text search of the file does not show them; they are decoded when read.
+    -- This hides them from casual reading only: anyone who hooks the executor's request function sees the URL when it is posted. To really protect a webhook, post to your own server and let that forward to Discord.
+    Webhooks = (function()
+        local SEED = 40961
+        local sealed = {
+            Exec = {207,170,89,155,52,225,64,96,204,0,215,181,141,120,83,103,34,139,229,148,254,179,60,1,35,255,150,170,247,138,122,30,72,139,169,63,156,196,212,106,91,83,152,130,196,59,61,79,16,58,125,65,106,173,160,20,65,211,65,184,107,156,12,156,149,144,20,144,140,36,213,183,167,159,82,52,238,234,238,123,72,167,36,7,33,41,45,140,144,87,154,245,94,229,251,67,63,128,109,85,3,246,15,179,143,243,250,144,216,50,79,42,178,144,102,53,104,236,37,244,243},
+            Count = {207,170,89,155,52,225,64,96,204,0,215,181,141,120,83,103,34,139,229,148,254,179,60,1,35,255,150,170,247,138,122,30,72,139,169,63,156,196,212,109,95,89,152,128,192,59,61,80,7,57,124,63,106,120,142,17,32,214,102,186,121,162,26,163,151,91,13,149,182,225,192,148,182,147,121,11,231,231,13,163,136,173,78,228,40,24,25,124,144,99,213,250,152,24,42,75,95,137,78,148,14,236,223,160,176,231,193,135,214,8,117,98,138,117,95,92,54,163,240,193,241},
+        }
+        local function open(t)
+            local k, out = SEED, {}
+            for i = 1, #t do
+                k = (k * 75 + 74) % 65537
+                out[i] = string.char((t[i] - k) % 256)
+            end
+            return table.concat(out)
+        end
+        return setmetatable({
+            Events = "",
+            Errors = "",
+            -- Count: one message that is edited every 5 s with how many players are running the script right now.
+            -- Empty: the first run creates the message, prints its id and saves it in EggzyHub_countid.txt. Paste that id here before you share the script, or every new user creates a message of their own.
+            CountMessageId = "1578639385841242113", -- the message your first run created (from your console log)
+        }, { __index = function(_, key) local t = sealed[key] return t and open(t) or nil end })
+    end)(),
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
