@@ -200,7 +200,7 @@ local Config = {
     BuildNote = "v1.7.350-anticheat-evasion",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 472 },
+    Version = { Tweaks = 474 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -782,6 +782,15 @@ Config.Games = {
         -- getgenv().EggzyGame = "blade" forces it, any other key forces that game instead.
         workspaceChildren = { "Balls" },
         playerChildren = {},
+    },
+    {
+        key = "drivingempire", name = "Driving Empire",
+        placeIds = {}, -- UNSET: run print(game.PlaceId, game.GameId) in Driving Empire and paste the numbers here to skip the name lookup
+        gameIds = {},  -- UNSET
+        names = { "driving empire" },
+        nameContains = "driving empire", -- ASSUMPTION: the place name contains "driving empire" (not checked)
+        -- Fingerprint for a place with another name: these remotes were read from the decoded Prism Core script (ReplicatedStorage.Remotes). getgenv().EggzyGame = "drivingempire" forces it.
+        replicatedPaths = { "Remotes/AttemptATMBustStart", "Remotes/AttemptATMBustComplete", "Remotes/RequestStartJobSession", "Remotes/RequestEndJobSession" },
     },
     {
         key = "apl", name = "Anime Pixel Legends",
@@ -9501,6 +9510,16 @@ local NavIconData = {
     Client = "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAACUklEQVR4Xu3c4U7DMAxG0RXx/q9cVG2VprEktuPYsf3dv4hM+DQhwMTjgRBCCCGEEEIIVepY8cWe53m21j2OY8lrRk1tGL2hA6Pdj8aTIxn+lfTzMjW1AzQHWPVoEu8AzeFX3g0iAO3h361ad+dEAEgvNsDqp3T1+rvFArAajtXr7BALAOn3q7/ks2/XykpPNjXyDuAMr3Wn59z1Oa8XOTIAtdGQRx+vljoA4gUA5wDgHACcUwcY3V5GH68WGYBze2kNmTN8zutFjvX3AM4ANaqAQN4BHlmDe8QC8HgisyOwAFq/41ldZgQ2gFdZEUQAHkfRVUYEEYDXUZQRgXUNbeXxZHrtQu3EO+A9j2F4oK9IZQd8NnpvqObwPPA1WwJACQjPVI4gSZpPriamdW4A2jepqAiuAEBwPIJW3aKi7QT3HXBX9XvCNgBVj6OtACoibAdQDWFLgEoI2wJUQdgaoALC9gDZEUIAZEYIA5AVIRRARoRwANkQQgJkQggLkAUhNEAGhPAA0RFSAERGSAMQFSEVQESEdADREFICREJICxAFwe2tiZZZvFVF+q6OEgBXFgiSXVcGwBKBA5H6e8Bn0mNCEnXHlQLgPJkaURDKAeyGUBLAGqFXWQBLhN5RVBrAEqFVeQArhNYuAIBzAHAOAJPN/nAHgIlmh38FAGH38Ck/7fZa9s+7szc7+DvsgFcax0mv1voAcA4Ab63aBb11AeAcAD7S3gWj9QDwpdHQqFHWAUAjyvAkt55/O46qWTnOnZ8LBwBGo/+Fx1gKIYQQQt79AVe0GK65zo+7AAAAAElFTkSuQmCC",
     Chat = "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAACRUlEQVR4Xu3a23LCMAwEUNLp//8ynTxkCgwhWrG2ZGnPK66JdzG50NtNRERERERERERERESq20Yu8H6/30fOP9O2bUOyok9aKfQzzDJoBXQI/hWjiB/GNu4Y/o6x7q92AOMAqvDuBvcOUPjPvHm4CxAOVwHetqvz5AIX4HmTTtB8fkeH4z05ZYKGioCugpADqRD8qxHrh7+CLCqGvxuxLnoBIw4yE/b6zAUg20/sd8nmAizYn46smOukFiA4FRBMBQRTAcFUQLDhjyLOvLus9V5dZJ3LImQHnN1TeO41ss5lNb2Aq5CvXn90Nfbq9VFzIaYWYA3EMs4yZmcZZxljnQs1rQDrIg+fxmedy2NaAfKeCgimAoKpgGDTCkBvsj6NzzqXx7QCdtbgLOMsY6zvyZwLNbUASyDWMDLPhZhewKfgkPAPZ38TPZdV2MM4T0Bnss5lEbID5J8KCKYCglELQB+SrYq5TnMBzBNdB9a8zAVYMT8dGbHXRy9gxz7ILEasC/r3dE+41q2YGRo8subhN2LowXcDfwUh7XaE5gMXsEPfpAtPLq4ChMddgKftyrx5wFdB73Q+0XqDP7h3wKNvD2JVjHVTdsCjDruBEfyBXkDVMpihP317zN7+7B0yKphZKOeAKKuHv1u2gArhL1tAlfCXLKBS+MsVUC38pQqoGP4yBVQNf4kCKoefvoDq4acuoEP4aQvoEn7KAjqFn66AbuGnKqBj+GkK6Bp+igI6hx9eQPfwQwtQ+EHYP0mKiIiIiIiIQP4AlLzo162KzdMAAAAASUVORK5CYII=",
     Command = "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAACEUlEQVR4Xu3a2VKEMBCF4cHy/V8Zi5pCHbZe0p1A8n83XskM56TDoq8XAAAAAAAAAADo3RRxgvM8zxHHeaJpmooyLPrlkYPf8hbhKoDgz1mL+Lo41iHCv2bNx1SA9eCjsuSkLsByULzUeakLQA5VAax+H01u375D71mv/j3QBCwRJ0DzISOGv9Cct5SfWIBE8yV6Vnr+xQWgDAU0RgGNUUBjFNAYBTSWXoB0Hzy61ALW8JefFHEstYAtSthLK+AsbKbhU0oBmpVOEW8pBVhoyupZeAGeQEeehvAClreD3jeEIxYRXsDKW8LCM0VPlVbAgmmQpRbwfxq8E9H7tlSlALalc1ULYFuq+CQs8V4fvFvZXVWfgK3eArVqXoBlW+qxrFsUoL3T6fH5oHkBPYZq0awA7arf6q2wsP8N1SoJkGtAIcLfqzIBBH8utQCCl6VdhAlfJ3wCCN4mvIDlTsVaQsTdjfUzPSK+51baFqSVcVJPklKAJlTv29DepBSwvmA7CovgP6UVcBZ+byu4VGoB61bEqj+XWsDVVoS39AJwjQIaC38Qa0Vz63tHTEBjFNAYBTRWXECNl2B3Vnr+YgGai1vpl3gqzXlL+YXdBWm+DPbECeBp1k9a/TwJ34BqApgCO83qN0+A9qCjs+SknoCV5eAjsuZT9AcS7nz+WIP/XdARq3TkIrzBAwAAAAAAAABQ0Q/5ivSGkZwecQAAAABJRU5ErkJggg==",
+    -- Driving Empire (Tweaks 473): original side-view supercar pictogram (low wedge body, rear wing, speed lines), drawn to match the set, not traced from any image.
+    ["Auto Drive"] = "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",
+    -- Driving Empire (Tweaks 473): original gift box pictogram (lid, body, ribbon, two-loop bow), drawn to match the set, not traced from any image.
+    -- Driving Empire (Tweaks 473): original lifted pickup pictogram (crew cab, hood scoop, flared arches, oversized tires), drawn to match the set, not traced from any image.
+    Vehicle = "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAAM0UlEQVR4Xu2cecwv1xjHv/fe0ipaOyWWpqh9idIqEpEgtBINsbRKgtjXSCX4o00FCaloYo8qQnULiaULqtXEvjYltLaWoKG2cOlyb498xvO9eTrvzPtb3vnN+ZX5JpPfvDNnzpzzPOfZz7zbSimaUA/b6716ApgYUBkTAypjYkBlTAyojIkBlTExoDImBlTGxIDKmBhQGRMDKmNiQGXsVfn9fdgmaceKx3aD1BxVsW0Ns6EQf6wU7Zjv6sS6SYAJsr+k50vaR9Ifpeb6ULhtSNenJf0u+h6L4RuwThJgIkOgiyQ9eCiK9wDiP1bSb+J+FXW0TkYYnc9KfEEQ/xpJu1Z00PfdJL0x7EA1OlR7cQesBg4PoqAefQylguiHPveOdxwbjNhdqzayLgyAMCbCA4IYeWxIR2bIsueWMt6HyrmVpONC8oZi8kJYFxtg43sXSb+UtG8iCoT6rKR/SPp7MGpRYpng95T0jJaX9S9JB0v6fRjkUW3BunhBrHYk4H5BfBMBwl0l6ZmxrJ4m6Q6S/ryEZ7RfMPewUDuoPN55y5CC19VQQ+vCAK/oByaPxNd+FYR5nqSPLyTf3YB5EN/BHucvlvSukAIWw2hSsC42wHh4opmN8iVBkEfFiv33Jkyw19QHVvztk/TY9lgKzJjRsC4SAGGAJSBHqJfGPVQPRhQP5mJpj2RANA6Ct6cHcc+X9Ic4t/6HgRh4VnfbwNeTAlIRlY/GESil7F9Kubr8F7tLKTfE+aFx/8L4GxzeMeYDSim7os0hHfcPKqVcE23ct3F9nLwnntsxFk3WQQVZ1x8Y6sFqgOt4Pb9IEgC4jxpCem8eB+dE0MZtkr9vvx/vCj2PFFniDLun2AICtLaUrAzrwACPwakHiGP9D/ExmriltwsqEMX+KSLk61OknInKeY6irwu18w5Jvw4mZENbzRasAwOMnPsxcX4aNzGc6HiAVPx1wSVpqcLnf31PAm5eKXAQSPuuw/fnQpsBDtWXjTSXeY4xcDwsRpyDrB8lBiAFAOJf2xMZZ5XSHgv9YsA/L+nLHapoXimwZCFlXccsT+xGyF6QPQ86qAGiUcA4zISfxLU7pmu/DfXSxtXpAkzqIoTn9hxJl7VsDshS0I4LHB+8MOwOz3PN6tLeFvNA5Z0a49k01W0GjJGH74Lfi4uJ8csMYJX/LDEAoJruLumElDbIfZhxrw5dn4Mqt+MaBCLC5r306ef4hUk5Or5ZjIFnyNSeMufqpP0nQ1J7FzUuoF+OkbtwhDz8LNgD+XmMBUa8WdKJUmN0KdL0wROdN75xe2gAY8wke1r3DkaBO0v6odRI46z+UU2oT2IP2rr8uSHC5iZix0COSXn4WS8YGk4LeJXzN+oH4gNUig3eZlh03O32NtYQCil4p6T3SfqbpPdKOiCIScHoa6F+MOzAntcRkp4o6RGSjpT0uTTgDWkOBmAJgLO8OFvxsQrXTNyrkV/GQHYScP6R0NeM8S8DlRG92okZYDB/o9ogpG0B9QIOw9J5jyAyagaXmGdRaSwYDuv9t0o6SGrU2KeiBHojJqCCuIloHx8DMAFqYmeUC8kD2bitGnhIqD3bIhPKTsFWgzNKoI+PwHIPE9peUJvT6DGOsTKErBzy/ngQvNfEzypqFYAOBHgflppVy3lbPbUXgle51Zb/tlttdWotAmM/I+nQkJJGAvt0prnNzgH0YA1YRYCsolYBzxfGv1zSXZd4iQ1sW227modmIdj8mKRnB4N3zzJaGCLajBUbMFivtNFy8skVRU08RtIrw+YAqnSoJwJB8k2MD/eVX65xDzio7csuQEdU/bOkRrW+HdrOYgBEgPgviRe0g4+toh28fHQgA7sMrEquiApZHxgzaRF+qbLhFsMEmAKQHuiKcb+TpNdKukXc82J+W7i0585iAO7XUZI+tMyMlgCTItAZU+oyYELW4VZ/rjn4F7qAeXJS2LIzYiEzL0fPBGmH9YnL/zMs9Tnnw7WcJrdnZGbx6zgl56BQ4WdKTRaW6975wS+B73GzJAAxOlnSi6TG981hexccU7SxWT7Eq47a7ydCtMeyOfNgszltmudJtpNI/iFSE6RB/D3pk1kMMNDNY2HWpMaAV7Z3TnRhM4fBBGbhEmd9MAIxGJAlade8DMDQ5FVpvxxuYtkNRM5pY4NQncDKYECuSrWJXXvlM6523sYeUAZzcpoEOJcEPWy/yJoSwQO8K2KLNrbNy4Cc2nVQZsLfX2rSu/wekgonBgWU70lNceX0+PWzYwV4s2DD6KraMnPys7arMM7X7ivp8q5BzMsAI9dT2T6Oe0rGzynbLmBsqPeCN0n6TkSc6HtWW1eNdkwMPSfyQ/RJMtEfmXCtE/N6QVnlsHeHbSFskiJogfhICNzO4pvPnSmkLc/wLH3Ql5NffcZuVWjP6ZyB5kQWlDk5QLOK2hIDAJ1ST/2mpMclotuLsY+cXTOLdm5jZtAHfdGnPYOxmGA3Ms/pKQPN6RuhGRwrbIpZKsjEZDV/QNLLojcbG/vHXcGLOZ+/9bIba7FnlbxbanQk4b9twio9IRtM3rGKObFVhsCVxYXq4e9ezGKAUwVYc1wqjKeLOFYdgO0jp0kN9zm3TaA9VSX2/B8d55Ym59xRXzCWd/G76ijYBShcw5euaE7g0fPk0GYxgD051EFNfBPWNQM+78EQfz30+ZMkvSYqR4DtgT+Q9KXYFIX+J+VLUOc+XI+AGOTjT1qhYTbx35CI7zl5QeEyslP6vC3MCbT3HXWrVwoysQ3vhNiexzY9tgaCL5ZSdra2Cnob36mllFuXUo4qpVyatg32gTa05RmeBe6LrYI+97bDobcHur+HxrvZxugtinlO+w00pzy/V5VSjkxz9hbKs/oY0Ac/+JZg2mmpIfeYCL8wkCNfM3iG99JHHqT7/n4pZXscQ+1bpfJHn3uVUi5ODABjzOmcUsrR6b1zM4AV4lXih04JAl4UHV6XJIa2JrqZ4edhCG0Bz0Jc+spE8EpksNyHYEMwwf0c08P0Vc7JYHOx6Tk3AwzvVr4qCHJ63Li2JQGzJAf4mTOirytiYJYYBvmtuMeqHYIB7od+vUjGmlMX9jAgF+XZEUBhvqsobwPFNgvwhfAebMBc0uPZr0r6brR7pKQnpL0xDvzwjniW5BQ5kgtSqtZeEnv5McpbTVf4+ftEGsRjcBS+6jnZDXcSLnuBZ89jA2yQr2QTVynlsrRige+fX0o5uGPFco17ua1tBH1hHOnb962GTgwVtE/8okaWOfw8/YHsZIw1pzb2SMA8qQi7UxSscSMJmrziXWBg1T9ZavZt4kbyVQsH51zjHm14n59hRdAX/rL3UWbXjQI2ErXVD7b9fNfu67HntAGz4oAMdoIRrufyHAQlLUssQPGG6I8vHY0HSXpqEJk2JKiIDHMf9PmV9IxFlu0bpHSHKM4zTvoDOfk21pz6keKA41seArAHw++BpZTzog0iZDFCvdDPSXGPz4CsYjgH3KONVVF+/txSms+HjPbnQ0NjHeZk2p2ZVZBTA32gKMMGVZD37Hw7/mals1oxrs4Ncc417vEMbUE2SOy3RC3lAofbDPm/IrryS2PPKYPx7Mgq6J8d9VhnMWEOVaBVZCthEv+Shh1xjGdW3XlZuDiyDnNyunqnjSKEJZnGhlhWhSv7Lh9SE74yiNRewehWJkU+nf5wMV0L4Jxr3KON9XCWILZ2wFx2IcNo3pl3Fgx9vg5zIgvMgjvZ/yvCBLlX2hXmlUI5kQQaxHx/ZCxzJpSUK9/3krhrG2HARxZ4OnznZSMM3AdZyVfEsmYnMhtYna8fGlZ9teZkoG3Y/3RJjjL9vW5X5OlE1hHJCAMbkwvCyO4bBpfEGwfGl2v0SZv8jJ+lzyHTDl3jX9c5bW8PzAmrdsDTfElTStm7lHL5QIEY3gh90af7h9HLBFvLPFN7Tk16ZJF/V2P/+blhL5xOAMumIijSsAO7VmG+/pwWTHZZFZ0d6mQryTj64P1D5/1vUnNaRALs/2Mg2e1LQg6DiSSwklyAd53Y7bnu0iaGFy+Eb6xIgvEvBxwV14INfpU5zZMLagcPgJ1uEPCsFHj5o2WQi/S+zjWIzzM8691yqyzAzwO/v86cFlRBbp89pmNLKT+eI19AG9p29bHsOIZ8rsqcFlVBGRZdVA4JNgryZD2JCUgvAIry+P78/x4K8/6nGbXVTh9Gn9NWGGAs4sEs0rYmFhnnIm03YAgGdBlbp5DzNu9snG8K8AYuOxArmdNQDGjDSbvaBnZIrGROixRkFsH/EuGNlcxpUTd0wsCYGFAZEwMqY2JAZUwMqIyJAZUxMaAyJgZUxsSAypgYUBkTAypjYkBlTAyojIkBlTExoDImBlTGxIDKmBhQGRMDKuM/vUkPyqd2Xl8AAAAASUVORK5CYII=",
+    -- Driving Empire (Tweaks 473): original eye pictogram (almond lid, iris ring, pupil, three lashes), drawn to match the set, not traced from any image.
+    Visuals = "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",
+    -- Driving Empire (Tweaks 474): original delivery package pictogram (box with tape and shipping label), drawn to match the set, not traced from any image.
+    Orders = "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",
+    Rewards = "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",
 }
 
 local function decodeBase64(text)
@@ -9612,7 +9631,7 @@ local function createNavButton(name, order, icon)
     btn.AutoButtonColor = false
     btn.BorderSizePixel = 0
     btn.LayoutOrder = order
-    btn.Visible = not (hideShindoPages and ShindoOnlyPages[name]) and not (hideNonChessPages and name ~= "Home" and name ~= "Chess" and name ~= "Settings") and not (hideChessPage and name == "Chess") and not (hideUniversalPage and UniversalPages[name]) and not (hidePlayerEspForUniversal and (name == "Player" or name == "ESP")) and not ((Config.Game == "apl" or Config.Game == "rivals") and (name == "ESP" or name == "Player")) and not (Config.Game ~= "unknown" and Config.Game ~= "rivals" and (name == "Main" or name == "Vision" or name == "Aimbot"))
+    btn.Visible = not (hideShindoPages and ShindoOnlyPages[name]) and not (hideNonChessPages and name ~= "Home" and name ~= "Chess" and name ~= "Settings") and not (hideChessPage and name == "Chess") and not (hideUniversalPage and UniversalPages[name]) and not (hidePlayerEspForUniversal and (name == "Player" or name == "ESP")) and not ((Config.Game == "apl" or Config.Game == "rivals") and (name == "ESP" or name == "Player")) and not (Config.Game == "drivingempire" and name == "ESP") and not (Config.Game ~= "unknown" and Config.Game ~= "rivals" and (name == "Main" or name == "Vision" or name == "Aimbot"))
     btn.Parent = navContainer
     Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 7)
     local textPad = Instance.new("UIPadding", btn)
@@ -31319,6 +31338,1624 @@ end)()
     end
 end)()
 
+do local g = getgenv and getgenv() if g and g.EggzyStopAt == "drivingempire" then warn("[EggzyStop] stopped before: drivingempire") do return end end end
+-- ===================== DRIVING EMPIRE =====================
+-- Game page built into the hub (Config.Games entry "drivingempire"). Written from the decoded logic of the Prism Core script; NOT verified in game.
+--   CONFIRMED in that decode: ReplicatedStorage.Remotes { AttemptATMBustStart, AttemptATMBustComplete, RequestStartJobSession, RequestEndJobSession };
+--   Workspace.Game.Jobs.CriminalATMSpawners > descendants named "CriminalATM" with attribute State == "Normal"; BustStart/BustEnd:InvokeServer(atm);
+--   JobStart:FireServer("Criminal" | "Security", "jobPad"), JobEnd:FireServer("jobPad"); character attribute CrimesCommitted, player attributes Wanted and JobId;
+--   vehicle speed = VehicleSeat.Torque/MaxSpeed/TurnSpeed plus a forward AssemblyLinearVelocity push while Throttle > 0.
+--   INFERRED: how the bag is sold (job end + restart), the arrest remote's name and arguments (the original tried the names in cfg.ArrestNames, then any remote containing "arrest").
+;(function()
+    if Config.Game ~= "drivingempire" then return end
+
+    local cfg = {
+        Remotes = { BustStart = "AttemptATMBustStart", BustEnd = "AttemptATMBustComplete", JobStart = "RequestStartJobSession", JobEnd = "RequestEndJobSession" },
+        JobPad = "jobPad", CriminalJob = "Criminal", PoliceJob = "Security",
+        ArrestNames = { "AttemptArrest", "RequestArrest", "ArrestPlayer", "Arrest", "ArrestCriminal" },
+        RewardNames = {
+            "ClaimRewards", "ClaimQuestReward", "PlayRewards", "ClaimWeeklyMilestoneRewards", "ClaimOnboardingReward", "ClaimAdvertisementReward",
+            "2DAdRewardConfirm", "Claim2DBudgetedAdReward", "adsImpressionImproved", "AdImpression", "IncentivesClaimReward",
+        },
+        DrivePoints = { Vector3.new(4940.19775, 66.0195084, -1933.99927), Vector3.new(1827.3407, 66.0150146, -658.946655) },
+        ATMPositions = {
+            Vector3.new(-978.88, -166, 313.34), Vector3.new(-484.32, -166, -1226.45), Vector3.new(220.62, -166, 137.81),
+            Vector3.new(-94.29, -166, 2340.52), Vector3.new(-866.12, -166, 3189.41), Vector3.new(-2068.16, -166, 4206.78),
+            Vector3.new(-2520.49, 15.11, 4035.56), Vector3.new(-2542.12, 15.11, 4030.91), Vector3.new(-315.45, 17.59, -1660.68),
+        },
+        PlatformName = "EggzyDEPlatform", FlyVelName = "EggzyCarFlyVel", FlyGyroName = "EggzyCarFlyGyro",
+        Colors = {
+            Player = Color3.fromRGB(255, 255, 255), Criminal = Color3.fromRGB(255, 60, 60),
+            Police = Color3.fromRGB(60, 130, 255), Vehicle = Color3.fromRGB(100, 255, 100),
+        },
+    }
+    local S = {
+        AutoFarm = false, BagLimit = 25, AutoDrive = false, DriveSpeed = 600, AutoArrest = false,
+        CarSpeed = false, CarSpeedVal = 800, CarFly = false, CarFlySpeed = 100, Rainbow = false,
+        AutoRewards = false, PlayerESP = false, VehicleESP = false, AntiAFK = true,
+    }
+    local gen = { farm = 0, arrest = 0, drive = 0, rewards = 0 }
+    local own = {} -- connections that are turned on and off (the always-on ones go through track())
+    local statusLabel, targetLabel
+    local selectedTarget = nil
+
+    local function notify(title, text)
+        pcall(function()
+            game:GetService("StarterGui"):SetCore("SendNotification", { Title = title, Text = text, Duration = 3 })
+        end)
+    end
+    local function setStatus(text)
+        if statusLabel and statusLabel.Parent then statusLabel.Text = text end
+    end
+
+    -- ---- pure helpers ----
+    local function finite(n) return type(n) == "number" and n == n and math.abs(n) ~= math.huge end
+    local function finiteVec(v) return typeof(v) == "Vector3" and finite(v.X) and finite(v.Y) and finite(v.Z) and v.Magnitude < 1e7 end
+
+    -- ---- game reads ----
+    local function remotes() return ReplicatedStorage:FindFirstChild("Remotes") end
+    local function findRemote(name)
+        local r = remotes()
+        return r and r:FindFirstChild(name) or nil
+    end
+    local function fire(remote, ...)
+        if not remote then return false end
+        local args = table.pack(...)
+        return (pcall(function()
+            if remote:IsA("RemoteFunction") then remote:InvokeServer(table.unpack(args, 1, args.n))
+            else remote:FireServer(table.unpack(args, 1, args.n)) end
+        end))
+    end
+    local function getChar() return LocalPlayer.Character end
+    local function getRoot() local c = getChar(); return c and c:FindFirstChild("HumanoidRootPart") end
+    local function getHum() local c = getChar(); return c and c:FindFirstChildOfClass("Humanoid") end
+    local function jobOf(plr) return plr:GetAttribute("JobId") end
+    local function crimes() local c = getChar(); return c and tonumber(c:GetAttribute("CrimesCommitted")) or 0 end
+
+    local function teleportTo(cf)
+        local root = getRoot()
+        if not root then return false end
+        pcall(function() getChar():PivotTo(cf) end)
+        root.AssemblyLinearVelocity = Vector3.zero
+        root.AssemblyAngularVelocity = Vector3.zero
+        return true
+    end
+
+    -- noclip while farming (restored on stop)
+    local function setNoclip(on)
+        if on and not own.noclip then
+            own.noclip = RunService.Stepped:Connect(function()
+                local c = getChar()
+                if not c then return end
+                for _, p in ipairs(c:GetDescendants()) do
+                    if p:IsA("BasePart") and p.CanCollide then p.CanCollide = false end
+                end
+            end)
+        elseif not on and own.noclip then
+            own.noclip:Disconnect()
+            own.noclip = nil
+        end
+    end
+    local function ensurePlatform(pos)
+        local plat = Workspace:FindFirstChild(cfg.PlatformName)
+        if not plat then
+            plat = Instance.new("Part")
+            plat.Name = cfg.PlatformName
+            plat.Size = Vector3.new(50000, 3, 50000)
+            plat.Anchored = true
+            plat.Color = Color3.new(0, 0, 0)
+            plat.Transparency = 1
+            plat.Parent = Workspace
+        end
+        plat.CFrame = CFrame.new(pos.X, pos.Y - 4, pos.Z)
+    end
+    local function removePlatform()
+        local plat = Workspace:FindFirstChild(cfg.PlatformName)
+        if plat then plat:Destroy() end
+    end
+
+    -- ---- ATM farm ----
+    local function readyATMs()
+        local list = {}
+        local game_ = Workspace:FindFirstChild("Game")
+        local jobs = game_ and game_:FindFirstChild("Jobs")
+        local spawners = jobs and jobs:FindFirstChild("CriminalATMSpawners")
+        if not spawners then return list end
+        for _, d in ipairs(spawners:GetDescendants()) do
+            if d.Name == "CriminalATM" and d:GetAttribute("State") == "Normal" then list[#list + 1] = d end
+        end
+        return list
+    end
+    local function atmCFrame(atm)
+        if atm:IsA("Model") then
+            local ok, cf = pcall(function() return atm:GetPivot() end)
+            if ok then return cf end
+        elseif atm:IsA("BasePart") then
+            return atm.CFrame
+        end
+        return nil
+    end
+    local function sellBag(r)
+        setStatus("Bag full, selling...")
+        fire(r.JobEnd, cfg.JobPad)
+        task.wait(1.5)
+        fire(r.JobStart, cfg.CriminalJob, cfg.JobPad)
+        task.wait(1.5)
+        setStatus("Sold")
+    end
+    local function farmLoop(id)
+        local r = {
+            BustStart = findRemote(cfg.Remotes.BustStart), BustEnd = findRemote(cfg.Remotes.BustEnd),
+            JobStart = findRemote(cfg.Remotes.JobStart), JobEnd = findRemote(cfg.Remotes.JobEnd),
+        }
+        if not (r.BustStart and r.BustEnd and r.JobStart and r.JobEnd) then
+            setStatus("Farm remotes missing")
+            notify("Driving Empire", "ATM / job remotes not found")
+            S.AutoFarm = false
+            return
+        end
+        setNoclip(true)
+        if jobOf(LocalPlayer) ~= cfg.CriminalJob then
+            fire(r.JobStart, cfg.CriminalJob, cfg.JobPad)
+            task.wait(1)
+        end
+        while Alive and S.AutoFarm and id == gen.farm do
+            local ok, err = pcall(function()
+                local root = getRoot()
+                if not root then task.wait(1) return end
+                if crimes() >= S.BagLimit then sellBag(r) return end
+                local atms = readyATMs()
+                if #atms == 0 then setStatus("No ATMs, waiting...") task.wait(2) return end
+                local atm, best = nil, math.huge
+                for _, a in ipairs(atms) do
+                    local cf = atmCFrame(a)
+                    if cf and finiteVec(cf.Position) then
+                        local d = (cf.Position - root.Position).Magnitude
+                        if d < best then best, atm = d, a end
+                    end
+                end
+                local cf = atm and atmCFrame(atm)
+                if not cf then task.wait(0.5) return end
+                pcall(function() LocalPlayer:RequestStreamAroundAsync(cf.Position) end)
+                ensurePlatform(cf.Position)
+                teleportTo(cf * CFrame.new(0, 3, 0))
+                task.wait(0.2)
+                setStatus(("Scanning [%d/%d]"):format(crimes(), S.BagLimit))
+                if atm:GetAttribute("State") ~= "Normal" then return end
+                fire(r.BustStart, atm)
+                setStatus(("Robbing [%d/%d]"):format(crimes(), S.BagLimit))
+                task.wait(0.5)
+                fire(r.BustEnd, atm)
+                task.wait(0.4)
+                setStatus(("Cooldown [%d/%d]"):format(crimes(), S.BagLimit))
+            end)
+            if not ok then warn("[EggzyHub] Driving Empire farm: " .. tostring(err)) task.wait(1) end
+            task.wait(0.1)
+        end
+        setNoclip(false)
+        removePlatform()
+        setStatus("Stopped")
+    end
+
+    -- ---- police ----
+    local function findArrestRemote()
+        for _, n in ipairs(cfg.ArrestNames) do
+            local r = findRemote(n)
+            if r then return r end
+        end
+        local folder = remotes()
+        if folder then
+            for _, r in ipairs(folder:GetDescendants()) do
+                if (r:IsA("RemoteEvent") or r:IsA("RemoteFunction")) and string.find(string.lower(r.Name), "arrest", 1, true) then return r end
+            end
+        end
+        return nil
+    end
+    local function isCriminal(p)
+        if p == LocalPlayer then return false end
+        return jobOf(p) == "Criminal" or (tonumber(p:GetAttribute("Wanted")) or 0) > 0
+    end
+    local function criminalNames()
+        local t = {}
+        for _, p in ipairs(Players:GetPlayers()) do
+            if isCriminal(p) then t[#t + 1] = p.Name end
+        end
+        return t
+    end
+    local warnedArrest = false
+    local function arrestPlayer(target)
+        local tchar = target and target.Character
+        local troot = tchar and tchar:FindFirstChild("HumanoidRootPart")
+        if not troot then notify("Arrest", "Target not found or not loaded") return false end
+        notify("Arrest", "Arresting " .. target.Name)
+        teleportTo(troot.CFrame * CFrame.new(0, 0, 3))
+        local r = findArrestRemote()
+        if r then
+            fire(r, target)
+            fire(r, tchar)
+        elseif not warnedArrest then
+            warnedArrest = true
+            notify("Arrest", "Arrest remote not found. Stay close and arrest manually.")
+        end
+        return true
+    end
+    local function arrestLoop(id)
+        while Alive and S.AutoArrest and id == gen.arrest do
+            pcall(function()
+                if jobOf(LocalPlayer) ~= "Police" then task.wait(1) return end
+                local root = getRoot()
+                if not root then task.wait(1) return end
+                local target, best = nil, math.huge
+                for _, p in ipairs(Players:GetPlayers()) do
+                    if isCriminal(p) and (tonumber(p:GetAttribute("Wanted")) or 0) > 0 then
+                        local troot = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+                        if troot then
+                            local d = (troot.Position - root.Position).Magnitude
+                            if d < best then best, target = d, p end
+                        end
+                    end
+                end
+                if not target then task.wait(1) return end
+                arrestPlayer(target)
+            end)
+            task.wait(0.4)
+        end
+    end
+
+    -- ---- vehicle ----
+    local function currentSeat() local h = getHum(); return h and h.SeatPart end
+    local function currentCar()
+        local seat = currentSeat()
+        if not seat then return nil, nil end
+        local car = seat:FindFirstAncestorOfClass("Model")
+        while car do
+            local parent = car.Parent
+            if not parent or parent == Workspace or parent.Name == "Vehicles" or not parent:IsA("Model") then break end
+            car = parent
+        end
+        return car or seat, seat
+    end
+    local function findVehicleSeat(car, fallback)
+        if car and car:IsA("Model") then
+            local direct = car:FindFirstChild("VehicleSeat")
+            if direct and direct:IsA("VehicleSeat") then return direct end
+            local any = car:FindFirstChildWhichIsA("VehicleSeat", true)
+            if any then return any end
+        end
+        if fallback and fallback:IsA("VehicleSeat") then return fallback end
+        return nil
+    end
+
+    local function driveLoop(id)
+        local idx, gyro, vel = 1, nil, nil
+        local function cleanup()
+            if gyro then gyro:Destroy() end
+            if vel then vel:Destroy() end
+            gyro, vel = nil, nil
+        end
+        while Alive and S.AutoDrive and id == gen.drive do
+            pcall(function()
+                local car, seat = currentCar()
+                if not seat then cleanup() task.wait(1) return end
+                local part = (car and car:IsA("Model") and car.PrimaryPart) or seat
+                if not gyro or gyro.Parent ~= part then
+                    cleanup()
+                    gyro = Instance.new("BodyGyro")
+                    gyro.P = 5000
+                    gyro.MaxTorque = Vector3.new(9e9, 9e9, 9e9)
+                    gyro.Parent = part
+                    vel = Instance.new("BodyVelocity")
+                    vel.MaxForce = Vector3.new(9e9, 9e9, 9e9)
+                    vel.Parent = part
+                end
+                local from, to = part.Position, cfg.DrivePoints[idx]
+                if Vector3.new(to.X - from.X, 0, to.Z - from.Z).Magnitude < 40 then
+                    idx = idx % #cfg.DrivePoints + 1
+                    return
+                end
+                local look = CFrame.new(from, Vector3.new(to.X, from.Y, to.Z)).LookVector
+                gyro.CFrame = CFrame.new(from, from + look)
+                vel.Velocity = look * S.DriveSpeed
+            end)
+            task.wait(0.05)
+        end
+        cleanup()
+    end
+
+    -- what the speed code sees in the car you are sitting in (shown when Super Torque & Speed is turned on, and by the Vehicle Info button)
+    local function vehicleInfo()
+        local car, seat = currentCar()
+        if not seat then return "not seated" end
+        local vseat = findVehicleSeat(car, seat)
+        return string.format("car %s | seat %s (%s) | VehicleSeat %s | root %s",
+            car and car.Name or "?", seat.Name, seat.ClassName, vseat and "found" or "NONE",
+            seat.AssemblyRootPart and seat.AssemblyRootPart.Name or "?")
+    end
+
+    local function setCarSpeed(on)
+        if own.speed then own.speed:Disconnect() own.speed = nil end
+        if not on then return end
+        task.delay(0.6, function() if own.speed then print("[EggzyHub] Driving Empire: " .. vehicleInfo()) notify("Vehicle", vehicleInfo()) end end)
+        own.speed = RunService.Heartbeat:Connect(function()
+            local car, seat = currentCar()
+            if not seat then return end
+            local vseat = findVehicleSeat(car, seat)
+            if vseat then
+                if not pcall(function() vseat.Torque = math.huge end) then pcall(function() vseat.Torque = 1e9 end) end
+                pcall(function() vseat.MaxSpeed = S.CarSpeedVal end)
+                pcall(function() vseat.TurnSpeed = 2 end)
+            end
+            -- throttle: the VehicleSeat's own value, or W / Up held (cars with a custom chassis never move VehicleSeat.Throttle)
+            local pushing = (vseat and vseat.Throttle > 0)
+            if not pushing and not UserInputService:GetFocusedTextBox() then
+                pushing = UserInputService:IsKeyDown(Enum.KeyCode.W) or UserInputService:IsKeyDown(Enum.KeyCode.Up)
+            end
+            if pushing then
+                local root = seat.AssemblyRootPart or seat
+                local fwd = (vseat or seat).CFrame.LookVector
+                local v = root.AssemblyLinearVelocity
+                if Vector3.new(v.X, 0, v.Z).Magnitude < S.CarSpeedVal then
+                    root.AssemblyLinearVelocity = v + fwd * 4
+                end
+            end
+        end)
+    end
+
+    local flyKeys = { W = false, A = false, S = false, D = false, Space = false, LeftShift = false }
+    local function clearFly()
+        local _, seat = currentCar()
+        if seat then
+            for _, n in ipairs({ cfg.FlyVelName, cfg.FlyGyroName }) do
+                local o = seat:FindFirstChild(n)
+                if o then o:Destroy() end
+            end
+        end
+    end
+    local function setCarFly(on)
+        if own.fly then own.fly:Disconnect() own.fly = nil end
+        if not on then clearFly() return end
+        own.fly = RunService.RenderStepped:Connect(function()
+            local _, seat = currentCar()
+            if not seat then return end
+            local v = seat:FindFirstChild(cfg.FlyVelName)
+            if not v then
+                v = Instance.new("BodyVelocity")
+                v.Name = cfg.FlyVelName
+                v.MaxForce = Vector3.new(9e9, 9e9, 9e9)
+                v.Parent = seat
+            end
+            local g = seat:FindFirstChild(cfg.FlyGyroName)
+            if not g then
+                g = Instance.new("BodyGyro")
+                g.Name = cfg.FlyGyroName
+                g.MaxTorque = Vector3.new(9e9, 9e9, 9e9)
+                g.P = 1000
+                g.D = 50
+                g.Parent = seat
+            end
+            local cam = Workspace.CurrentCamera
+            local dir = Vector3.zero
+            if flyKeys.W then dir += cam.CFrame.LookVector end
+            if flyKeys.S then dir -= cam.CFrame.LookVector end
+            if flyKeys.D then dir += cam.CFrame.RightVector end
+            if flyKeys.A then dir -= cam.CFrame.RightVector end
+            if flyKeys.Space then dir += Vector3.yAxis end
+            if flyKeys.LeftShift then dir -= Vector3.yAxis end
+            v.Velocity = dir.Magnitude > 0 and dir.Unit * S.CarFlySpeed or Vector3.zero
+            g.CFrame = cam.CFrame
+        end)
+    end
+    track(UserInputService.InputBegan:Connect(function(input)
+        if UserInputService:GetFocusedTextBox() then return end
+        local n = input.KeyCode.Name
+        if flyKeys[n] ~= nil then flyKeys[n] = true end
+    end))
+    track(UserInputService.InputEnded:Connect(function(input)
+        local n = input.KeyCode.Name
+        if flyKeys[n] ~= nil then flyKeys[n] = false end
+    end))
+
+    -- Each part keeps its own original color in an attribute ("EggzyOrigColor") before the rainbow first paints it, so the color survives a hub reload,
+    -- a car that is re-entered, and parts the game streams in later. Paint made by older builds of this script has no saved original: spawn the car again to clear it.
+    local ORIG_ATTR = "EggzyOrigColor"
+    local function restoreCar(car)
+        if not car then return end
+        for _, p in ipairs(car:GetDescendants()) do
+            if p:IsA("BasePart") then
+                local saved = p:GetAttribute(ORIG_ATTR)
+                if typeof(saved) == "Color3" then
+                    pcall(function() p.Color = saved end)
+                    pcall(function() p:SetAttribute(ORIG_ATTR, nil) end)
+                end
+            end
+        end
+    end
+    local function restoreRainbow()
+        local car = currentCar()
+        restoreCar(car)
+        local vehicles = Workspace:FindFirstChild("Vehicles")
+        if vehicles then
+            for _, c in ipairs(vehicles:GetChildren()) do restoreCar(c) end
+        end
+    end
+    local function setRainbow(on)
+        if own.rainbow then own.rainbow:Disconnect() own.rainbow = nil end
+        if not on then restoreRainbow() return end
+        own.rainbow = RunService.Heartbeat:Connect(function()
+            local car = currentCar()
+            if not car or not car:IsA("Model") then return end
+            local color = Color3.fromHSV(tick() % 5 / 5, 1, 1)
+            for _, p in ipairs(car:GetDescendants()) do
+                if p:IsA("BasePart") and p.Name ~= "HumanoidRootPart" then
+                    if typeof(p:GetAttribute(ORIG_ATTR)) ~= "Color3" then p:SetAttribute(ORIG_ATTR, p.Color) end
+                    p.Color = color
+                end
+            end
+        end)
+    end
+
+    -- ---- rewards ----
+    local function collectAllNow()
+        for _, n in ipairs(cfg.RewardNames) do
+            local r = findRemote(n)
+            if r then fire(r) end
+        end
+        notify("Driving Empire", "Rewards claimed")
+    end
+    local function rewardsLoop(id)
+        while Alive and S.AutoRewards and id == gen.rewards do
+            for _, n in ipairs(cfg.RewardNames) do
+                local r = findRemote(n)
+                if r then fire(r) end
+            end
+            for _ = 1, 60 do
+                if not (Alive and S.AutoRewards and id == gen.rewards) then break end
+                task.wait(1)
+            end
+        end
+    end
+
+    -- ---- ESP ----
+    local espFolder = Instance.new("Folder")
+    espFolder.Name = "EggzyDEESP"
+    espFolder.Parent = Workspace -- same place as the hub's own ESP: Highlights do not draw reliably from the hidden UI container
+    local function ensureESP(key, adornee, color, label)
+        local hl = espFolder:FindFirstChild("HL_" .. key)
+        if not hl then
+            hl = Instance.new("Highlight")
+            hl.Name = "HL_" .. key
+            hl.FillTransparency = 0.6
+            hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+            hl.Parent = espFolder
+        end
+        hl.Adornee = adornee
+        hl.FillColor = color
+        hl.OutlineColor = color
+        local bb = espFolder:FindFirstChild("BB_" .. key)
+        if not bb then
+            bb = Instance.new("BillboardGui")
+            bb.Name = "BB_" .. key
+            bb.Size = UDim2.new(0, 120, 0, 36)
+            bb.StudsOffset = Vector3.new(0, 3, 0)
+            bb.AlwaysOnTop = true
+            local nl = Instance.new("TextLabel")
+            nl.Name = "NameLabel"
+            nl.Size = UDim2.new(1, 0, 0.5, 0)
+            nl.BackgroundTransparency = 1
+            nl.TextStrokeTransparency = 0.5
+            nl.TextScaled = true
+            nl.Font = Enum.Font.GothamBold
+            nl.Parent = bb
+            local dl = nl:Clone()
+            dl.Name = "DistLabel"
+            dl.Position = UDim2.new(0, 0, 0.5, 0)
+            dl.Parent = bb
+            bb.Parent = espFolder
+        end
+        local part = adornee:IsA("Model") and (adornee.PrimaryPart or adornee:FindFirstChildWhichIsA("BasePart")) or adornee
+        bb.Adornee = part
+        bb.NameLabel.Text = label
+        bb.NameLabel.TextColor3 = color
+        bb.DistLabel.TextColor3 = color
+        local root = getRoot()
+        if root and part then bb.DistLabel.Text = ("%d studs"):format((part.Position - root.Position).Magnitude) end
+    end
+    local espTimer = 0
+    track(RunService.Heartbeat:Connect(function(dt)
+        espTimer += dt
+        if espTimer < 0.25 then return end
+        espTimer = 0
+        local seen = {}
+        if S.PlayerESP then
+            for _, p in ipairs(Players:GetPlayers()) do
+                if p ~= LocalPlayer and p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
+                    local job = jobOf(p)
+                    local color = cfg.Colors.Player
+                    if job == "Criminal" then color = cfg.Colors.Criminal elseif job == "Police" then color = cfg.Colors.Police end
+                    ensureESP(p.Name, p.Character, color, p.Name)
+                    seen[p.Name] = true
+                end
+            end
+        end
+        if S.VehicleESP then
+            local vehicles = Workspace:FindFirstChild("Vehicles")
+            local list = {}
+            local root = getRoot()
+            if vehicles then
+                for _, car in ipairs(vehicles:GetChildren()) do
+                    if car:IsA("Model") then
+                        local part = car.PrimaryPart or car:FindFirstChildWhichIsA("BasePart", true)
+                        if part then
+                            list[#list + 1] = { car = car, dist = root and (part.Position - root.Position).Magnitude or 0 }
+                        end
+                    end
+                end
+            end
+            -- cars somewhere else in the workspace that a player is sitting in (in case the game keeps them outside Workspace.Vehicles)
+            for _, p in ipairs(Players:GetPlayers()) do
+                local h = p.Character and p.Character:FindFirstChildOfClass("Humanoid")
+                local seat = h and h.SeatPart
+                local car = seat and seat:FindFirstAncestorOfClass("Model")
+                if car and not (vehicles and car:IsDescendantOf(vehicles)) then
+                    list[#list + 1] = { car = car, dist = 0 }
+                end
+            end
+            table.sort(list, function(a, b) return a.dist < b.dist end)
+            for i = 1, math.min(#list, 25) do -- Roblox draws at most 31 Highlights at once
+                local car = list[i].car
+                local ownerName
+                local ov = car:FindFirstChild("Owner")
+                if ov and ov:IsA("ValueBase") then
+                    local v = ov.Value
+                    if typeof(v) == "Instance" then ownerName = v.Name
+                    elseif type(v) == "number" then
+                        local pl = Players:GetPlayerByUserId(v)
+                        ownerName = pl and pl.Name or tostring(v)
+                    elseif v ~= nil then ownerName = tostring(v) end
+                end
+                local key = "Veh_" .. car.Name .. "_" .. i
+                local label = ownerName and (car.Name .. " (" .. ownerName .. ")") or car.Name
+                ensureESP(key, car, cfg.Colors.Vehicle, label)
+                seen[key] = true
+            end
+        end
+        for _, o in ipairs(espFolder:GetChildren()) do
+            local key = o.Name:gsub("^HL_", ""):gsub("^BB_", "")
+            if not seen[key] then o:Destroy() end
+        end
+    end))
+
+    -- ---- anti-afk ----
+    track(LocalPlayer.Idled:Connect(function()
+        if not S.AntiAFK then return end
+        pcall(function()
+            VirtualUser:CaptureController()
+            VirtualUser:ClickButton2(Vector2.new())
+        end)
+    end))
+
+    -- ---- stop (called from the hub's unload) ----
+    T3.deStop = function()
+        S.AutoFarm, S.AutoArrest, S.AutoDrive, S.AutoRewards = false, false, false, false
+        gen.farm += 1 gen.arrest += 1 gen.drive += 1 gen.rewards += 1
+        setCarSpeed(false)
+        setCarFly(false)
+        setRainbow(false)
+        setNoclip(false)
+        removePlatform()
+        pcall(function() espFolder:Destroy() end)
+    end
+
+    -- ---- page ----
+    -- one sidebar entry per section (same split as the original menu)
+    local pageDefs = {
+        { key = "farm", name = "ATM Farm", order = 3, icon = "$" },
+        { key = "drive", name = "Auto Drive", order = 4, icon = "➤" },
+        { key = "police", name = "Police", order = 6, icon = "★" },
+        { key = "vehicle", name = "Vehicle", order = 7, icon = "◆" },
+        { key = "rewards", name = "Rewards", order = 8, icon = "✦" },
+        { key = "visuals", name = "Visuals", order = 9, icon = "◎" },
+    }
+    local dePages = {}
+    for _, d in ipairs(pageDefs) do
+        createNavButton(d.name, d.order, d.icon)
+        dePages[d.key] = createPage(d.name)
+    end
+
+    local function buttonRow(parent, label, order, callback)
+        local row = Instance.new("TextButton")
+        row.Size = UDim2.new(1, 0, 0, 34)
+        row.BackgroundColor3 = Theme.Surface
+        row.BackgroundTransparency = 0.15
+        row.BorderSizePixel = 0
+        row.Text = label
+        row.TextColor3 = Theme.Text
+        row.Font = Enum.Font.GothamMedium
+        row.TextSize = 12
+        row.TextXAlignment = Enum.TextXAlignment.Left
+        row.AutoButtonColor = false
+        row.LayoutOrder = order or 0
+        row.Parent = parent
+        Instance.new("UICorner", row).CornerRadius = UDim.new(0, 7)
+        local pad = Instance.new("UIPadding", row)
+        pad.PaddingLeft = UDim.new(0, 12)
+        local rs = Instance.new("UIStroke")
+        rs.Color = Theme.BorderSoft
+        rs.Thickness = 1
+        rs.Transparency = 0.6
+        rs.Parent = row
+        row.MouseEnter:Connect(function() row.BackgroundColor3 = Theme.SurfaceHover end)
+        row.MouseLeave:Connect(function() row.BackgroundColor3 = Theme.Surface end)
+        row.MouseButton1Click:Connect(function() task.spawn(function() pcall(callback) end) end)
+    end
+
+    -- single-choice dropdown: header row that opens a list under it. getOptions() is called again on every open and on refresh()
+    local function dropdownRow(parent, label, order, getOptions, onPick)
+        local wrap = Instance.new("Frame")
+        wrap.Size = UDim2.new(1, 0, 0, 0)
+        wrap.AutomaticSize = Enum.AutomaticSize.Y
+        wrap.BackgroundTransparency = 1
+        wrap.LayoutOrder = order or 0
+        wrap.Parent = parent
+        local wl = Instance.new("UIListLayout", wrap)
+        wl.Padding = UDim.new(0, 3)
+        wl.SortOrder = Enum.SortOrder.LayoutOrder
+        local head = Instance.new("TextButton")
+        head.Size = UDim2.new(1, 0, 0, 36)
+        head.BackgroundColor3 = Theme.Surface
+        head.BackgroundTransparency = 0.15
+        head.BorderSizePixel = 0
+        head.Text = ""
+        head.AutoButtonColor = false
+        head.LayoutOrder = 0
+        head.Parent = wrap
+        Instance.new("UICorner", head).CornerRadius = UDim.new(0, 7)
+        local hs = Instance.new("UIStroke")
+        hs.Color = Theme.BorderSoft
+        hs.Thickness = 1
+        hs.Transparency = 0.6
+        hs.Parent = head
+        local nameLabel = Instance.new("TextLabel")
+        nameLabel.Size = UDim2.new(0.5, -12, 1, 0)
+        nameLabel.Position = UDim2.fromOffset(12, 0)
+        nameLabel.BackgroundTransparency = 1
+        nameLabel.Text = label
+        nameLabel.TextColor3 = Theme.Text
+        nameLabel.Font = Enum.Font.GothamMedium
+        nameLabel.TextSize = 12
+        nameLabel.TextXAlignment = Enum.TextXAlignment.Left
+        nameLabel.Parent = head
+        local summary = Instance.new("TextLabel")
+        summary.Size = UDim2.new(0.5, -34, 1, 0)
+        summary.Position = UDim2.new(0.5, 0, 0, 0)
+        summary.BackgroundTransparency = 1
+        summary.Text = "None"
+        summary.TextColor3 = Theme.Accent
+        summary.Font = Enum.Font.GothamMedium
+        summary.TextSize = 11
+        summary.TextXAlignment = Enum.TextXAlignment.Right
+        summary.TextTruncate = Enum.TextTruncate.AtEnd
+        summary.Parent = head
+        local arrow = Instance.new("TextLabel")
+        arrow.Size = UDim2.fromOffset(24, 36)
+        arrow.Position = UDim2.new(1, -28, 0, 0)
+        arrow.BackgroundTransparency = 1
+        arrow.Text = "v"
+        arrow.TextColor3 = Theme.TextDim
+        arrow.Font = Enum.Font.GothamBold
+        arrow.TextSize = 12
+        arrow.Parent = head
+        local list = Instance.new("ScrollingFrame")
+        list.Size = UDim2.new(1, 0, 0, 150)
+        list.BackgroundColor3 = Theme.Surface
+        list.BackgroundTransparency = 0.3
+        list.BorderSizePixel = 0
+        list.ScrollBarThickness = 3
+        list.ScrollBarImageColor3 = Theme.Accent
+        list.CanvasSize = UDim2.new()
+        list.AutomaticCanvasSize = Enum.AutomaticSize.Y
+        list.Visible = false
+        list.LayoutOrder = 1
+        list.Parent = wrap
+        Instance.new("UICorner", list).CornerRadius = UDim.new(0, 6)
+        local lp = Instance.new("UIPadding", list)
+        lp.PaddingTop, lp.PaddingBottom, lp.PaddingLeft, lp.PaddingRight = UDim.new(0, 4), UDim.new(0, 4), UDim.new(0, 4), UDim.new(0, 4)
+        local ll = Instance.new("UIListLayout", list)
+        ll.Padding = UDim.new(0, 2)
+        ll.SortOrder = Enum.SortOrder.LayoutOrder
+        local open = false
+        local function rebuild()
+            for _, c in ipairs(list:GetChildren()) do
+                if c:IsA("TextButton") then c:Destroy() end
+            end
+            local options = getOptions()
+            if #options == 0 then options = { "(none)" } end
+            for i, name in ipairs(options) do
+                local b = Instance.new("TextButton")
+                b.Size = UDim2.new(1, 0, 0, 26)
+                b.BackgroundColor3 = Theme.Surface
+                b.BorderSizePixel = 0
+                b.Text = name
+                b.TextColor3 = Theme.Text
+                b.Font = Enum.Font.GothamMedium
+                b.TextSize = 12
+                b.TextXAlignment = Enum.TextXAlignment.Left
+                b.AutoButtonColor = false
+                b.LayoutOrder = i
+                b.Parent = list
+                Instance.new("UICorner", b).CornerRadius = UDim.new(0, 5)
+                b.MouseButton1Click:Connect(function()
+                    summary.Text = name
+                    open = false
+                    list.Visible = false
+                    arrow.Text = "v"
+                    onPick(name)
+                end)
+            end
+        end
+        head.MouseButton1Click:Connect(function()
+            open = not open
+            if open then rebuild() end
+            list.Visible = open
+            arrow.Text = open and "^" or "v"
+        end)
+        return {
+            refresh = function() if open then rebuild() end end,
+            reset = function() summary.Text = "None" end,
+        }
+    end
+
+    do -- ATM farm
+        local _, body = createCard(dePages.farm, "ATM Farm", 1)
+        statusLabel = createInfoRow(body, "Stats", "Stopped", 1)
+        createValueRow(body, "Bag Limit", function() return S.BagLimit end, function(v) S.BagLimit = v end, 1, 1, 100, 2)
+        createToggle(body, "Auto ATM Farm", 3, function() return S.AutoFarm end, function(v)
+            S.AutoFarm = v
+            gen.farm += 1
+            if v then local id = gen.farm task.spawn(farmLoop, id) else setStatus("Stopped") end
+        end, nil, "Robs ATMs as a Criminal and sells when the bag is full.")
+        buttonRow(body, "Set Job: Criminal", 4, function()
+            fire(findRemote(cfg.Remotes.JobStart), cfg.CriminalJob, cfg.JobPad)
+            notify("Driving Empire", "Job set to Criminal")
+        end)
+    end
+
+    do -- auto drive
+        local _, body = createCard(dePages.drive, "Auto Drive", 1)
+        createToggle(body, "Auto Drive", 1, function() return S.AutoDrive end, function(v)
+            S.AutoDrive = v
+            gen.drive += 1
+            if v then local id = gen.drive task.spawn(driveLoop, id) end
+        end, nil, "Earns miles automatically. Sit in a vehicle first.")
+        createValueRow(body, "Drive Speed", function() return S.DriveSpeed end, function(v) S.DriveSpeed = v end, 50, 100, 2000, 2)
+    end
+
+    do -- police
+        local _, body = createCard(dePages.police, "Police", 1)
+        targetLabel = createInfoRow(body, "Target", "None", 1)
+        buttonRow(body, "Set Job: Police", 2, function()
+            fire(findRemote(cfg.Remotes.JobStart), cfg.PoliceJob, cfg.JobPad)
+            notify("Driving Empire", "Job set to Police")
+        end)
+        local dd = dropdownRow(body, "Select Criminal", 3, criminalNames, function(name)
+            selectedTarget = Players:FindFirstChild(name)
+            targetLabel.Text = selectedTarget and selectedTarget.Name or "None"
+        end)
+        buttonRow(body, "Refresh List", 4, function()
+            dd.refresh()
+            notify("Driving Empire", #criminalNames() .. " criminal(s) found")
+        end)
+        createToggle(body, "Auto Arrest", 5, function() return S.AutoArrest end, function(v)
+            S.AutoArrest = v
+            gen.arrest += 1
+            if v then local id = gen.arrest task.spawn(arrestLoop, id) end
+        end, nil, "Needs the Police job. Teleports to the nearest wanted player and arrests.")
+        buttonRow(body, "Instant Arrest (Selected)", 6, function()
+            if not selectedTarget or not selectedTarget.Parent then notify("Arrest", "Select a target first") return end
+            arrestPlayer(selectedTarget)
+        end)
+        buttonRow(body, "Instant Arrest All Criminals", 7, function()
+            for _, p in ipairs(Players:GetPlayers()) do
+                if not Alive then break end
+                if isCriminal(p) then arrestPlayer(p) task.wait(0.6) end
+            end
+        end)
+    end
+
+    do -- vehicle
+        local _, body = createCard(dePages.vehicle, "Vehicle", 1)
+        createToggle(body, "Super Torque & Speed", 1, function() return S.CarSpeed end, function(v)
+            S.CarSpeed = v
+            setCarSpeed(v)
+        end, nil, "Max torque, speed cap raised, and a forward push while you hold the throttle.")
+        createValueRow(body, "Car Speed", function() return S.CarSpeedVal end, function(v) S.CarSpeedVal = v end, 100, 100, 3000, 2)
+        buttonRow(body, "Vehicle Info (what the speed code sees)", 6, function()
+            local info = vehicleInfo()
+            print("[EggzyHub] Driving Empire: " .. info)
+            notify("Vehicle", info)
+        end)
+        createToggle(body, "Vehicle Fly", 3, function() return S.CarFly end, function(v)
+            S.CarFly = v
+            setCarFly(v)
+        end, nil, "WASD to move, Space up, Shift down.")
+        createValueRow(body, "Fly Speed", function() return S.CarFlySpeed end, function(v) S.CarFlySpeed = v end, 10, 20, 1000, 4)
+        createToggle(body, "Rainbow Car", 5, function() return S.Rainbow end, function(v)
+            S.Rainbow = v
+            setRainbow(v)
+        end)
+    end
+
+    do -- rewards
+        local _, body = createCard(dePages.rewards, "Rewards", 1)
+        createToggle(body, "Auto Collect Rewards", 1, function() return S.AutoRewards end, function(v)
+            S.AutoRewards = v
+            gen.rewards += 1
+            if v then local id = gen.rewards task.spawn(rewardsLoop, id) end
+        end, nil, "Fires the reward claim remotes once a minute.")
+        buttonRow(body, "Collect All Now", 2, collectAllNow)
+    end
+
+    do -- visuals
+        local _, body = createCard(dePages.visuals, "Visuals", 1)
+        createToggle(body, "Player ESP", 1, function() return S.PlayerESP end, function(v) S.PlayerESP = v end, nil, "White players, red criminals, blue police.")
+        createToggle(body, "Vehicle ESP", 2, function() return S.VehicleESP end, function(v) S.VehicleESP = v end)
+    end
+
+    do -- teleport and anti-afk, on the ATM Farm page
+        local _, tbody = createCard(dePages.farm, "Teleport", 2)
+        local atmNames = {}
+        for i = 1, #cfg.ATMPositions do atmNames[i] = "ATM " .. i end
+        dropdownRow(tbody, "Teleport to ATM", 1, function() return atmNames end, function(name)
+            local i = tonumber(name:match("%d+"))
+            local pos = i and cfg.ATMPositions[i]
+            if pos and finiteVec(pos) then teleportTo(CFrame.new(pos + Vector3.new(0, 3, 0))) end
+        end)
+        local _, mbody = createCard(dePages.farm, "Misc", 3)
+        createToggle(mbody, "Anti-AFK", 1, function() return S.AntiAFK end, function(v) S.AntiAFK = v end)
+    end
+end)()
+
+-- ===================== DRIVING EMPIRE: ORDERS (auto delivery) =====================
+-- Ported from the pasted DEAutoDelivery script. The logic is the same (job start, pickup/drop teleports, car + trailer lock, stall resets, trailer respawn, money watchdog,
+-- 16 minute anti-AFK); only the window is replaced by this page. UNVERIFIED on the current build: it requires the game's own modules under ReplicatedStorage.Modules
+-- (Client.Jobs.Tasks.DeliveryJobTask, Shared.Jobs.Delivery.DeliveryUtil, Client.Vehicles.VehicleController, Shared.Vehicles.VehicleUtil, Client.Exploit.VehicleTeleportDetectionController);
+-- if any is missing the toggle is gated and the page says which one.
+;(function()
+    if Config.Game ~= "drivingempire" then return end
+
+    local RS = ReplicatedStorage
+    local CS = game:GetService("CollectionService")
+    local plr = LocalPlayer
+
+    local function req(path)
+        local inst = RS
+        for _, n in ipairs(path) do inst = inst and inst:FindFirstChild(n) end
+        if not inst then return nil end
+        local ok, m = pcall(require, inst)
+        return ok and m or nil
+    end
+    local delivery = req({ "Modules", "Client", "Jobs", "Tasks", "DeliveryJobTask" })
+    local deliveryUtil = req({ "Modules", "Shared", "Jobs", "Delivery", "DeliveryUtil" })
+    local vehicles = req({ "Modules", "Client", "Vehicles", "VehicleController" })
+    local vehicleUtil = req({ "Modules", "Shared", "Vehicles", "VehicleUtil" })
+    local tpGuard = req({ "Modules", "Client", "Exploit", "VehicleTeleportDetectionController" })
+    local carTrailerUtil = req({ "Modules", "Shared", "Vehicles", "CarTrailerUtil" })
+    local missing = {}
+    if not delivery then missing[#missing + 1] = "DeliveryJobTask" end
+    if not deliveryUtil then missing[#missing + 1] = "DeliveryUtil" end
+    if not vehicles then missing[#missing + 1] = "VehicleController" end
+    if not vehicleUtil then missing[#missing + 1] = "VehicleUtil" end
+    if not tpGuard then missing[#missing + 1] = "VehicleTeleportDetectionController" end
+    local modulesOk = #missing == 0
+
+    -- all mutable state in one table (keeps every function under the upvalue limit)
+    local Z = {
+        running = false, startTime = 0, totalEarned = 0, lastMoneyValue = nil, stallCount = 0, respawnCount = 0,
+        lastTrailerFound = nil, respawningTrailer = false, lastRespawnAttempt = 0,
+        lockEnabled = true, lockedCarCF = nil, lockedTrailerCF = nil, lockedTrailer = nil, lockedTrailerWeight = nil, isTransitioning = false,
+        lastMoney = nil, lastMoneyCheck = nil, lastValidMoney = nil,
+        curTarget = nil, curLoc = nil, curPhase = nil, lastTick = nil, lastFire = nil, dropAt = nil,
+        stateStallTarget = nil, stateStallPhase = nil, stateStallTime = nil, stuckLoc = nil,
+        expectedZone = nil, outOfZoneTime = nil, hover = nil, trailerHover = nil, detectTimer = 0,
+        lastInputTime = tick(), afkTriggered = false,
+    }
+
+    local function log(...)
+        warn("[EggzyHub Orders]", ...)
+    end
+    local function remote(name)
+        local r = RS:FindFirstChild("Remotes")
+        return r and r:FindFirstChild(name) or nil
+    end
+    local function fireRemote(name, ...)
+        local r = remote(name)
+        if not r then return false end
+        local args = table.pack(...)
+        return (pcall(function()
+            if r:IsA("RemoteFunction") then r:InvokeServer(table.unpack(args, 1, args.n)) else r:FireServer(table.unpack(args, 1, args.n)) end
+        end))
+    end
+
+    local function resetRun()
+        Z.lastMoney, Z.lastMoneyCheck, Z.lastValidMoney = nil, nil, nil
+        Z.curTarget, Z.curLoc, Z.curPhase, Z.dropAt, Z.lastTick, Z.stuckLoc = nil, nil, nil, nil, nil, nil
+        Z.expectedZone, Z.outOfZoneTime = nil, nil
+        Z.lockedCarCF, Z.lockedTrailerCF, Z.lockedTrailer, Z.lockedTrailerWeight = nil, nil, nil, nil
+        Z.isTransitioning, Z.respawningTrailer, Z.lastRespawnAttempt = false, false, 0
+        Z.stateStallTarget, Z.stateStallPhase, Z.stateStallTime = nil, nil, nil
+    end
+
+    -- ---- anti-afk (16 minutes without input: tap W five times) ----
+    track(UserInputService.InputBegan:Connect(function(_, gp)
+        if gp then return end
+        Z.lastInputTime = tick()
+        Z.afkTriggered = false
+    end))
+    track(UserInputService.InputEnded:Connect(function(_, gp)
+        if gp then return end
+        Z.lastInputTime = tick()
+        Z.afkTriggered = false
+    end))
+    if getconnections then
+        pcall(function()
+            for _, v in ipairs(getconnections(plr.Idled)) do v:Disable() end
+        end)
+    end
+    local function pressW()
+        if keypress and keyrelease then
+            keypress(0x57)
+            task.wait(0.15)
+            keyrelease(0x57)
+            return
+        end
+        local okVim, vim = pcall(function() return game:GetService("VirtualInputManager") end)
+        if okVim and vim then
+            vim:SendKeyEvent(true, Enum.KeyCode.W, false, game)
+            task.wait(0.15)
+            vim:SendKeyEvent(false, Enum.KeyCode.W, false, game)
+        else
+            VirtualUser:CaptureController()
+            VirtualUser:SetKeyDown("w")
+            task.wait(0.15)
+            VirtualUser:SetKeyUp("w")
+        end
+    end
+    task.spawn(function()
+        while Alive and task.wait(5) do
+            if tick() - Z.lastInputTime >= 16 * 60 and not Z.afkTriggered then
+                Z.afkTriggered = true
+                for _ = 1, 5 do
+                    pcall(pressW)
+                    task.wait(0.3)
+                end
+                Z.lastInputTime = tick()
+                Z.afkTriggered = false
+            end
+        end
+    end)
+
+    -- ---- money ----
+    local function getMoney()
+        local stats = plr:FindFirstChild("leaderstats")
+        if stats then
+            for _, name in ipairs({ "Cash", "Money", "Balance", "Funds", "Dollars", "Coins" }) do
+                local stat = stats:FindFirstChild(name)
+                if stat and (stat:IsA("IntValue") or stat:IsA("NumberValue")) then return stat.Value end
+            end
+        end
+        for _, name in ipairs({ "Cash", "Money", "Balance", "Funds" }) do
+            local val = plr:GetAttribute(name)
+            if typeof(val) == "number" then return val end
+        end
+        return nil
+    end
+
+    -- ---- delivery locations ----
+    local function getLoc(pos, skipLast)
+        local loc, dist
+        for _, v in ipairs(CS:GetTagged("DeliveryLocation")) do
+            if v:IsA("BasePart") and v.Parent then
+                if not skipLast or not deliveryUtil.IsLastDeliveryLocation(plr, v) then
+                    if not Z.stuckLoc or v ~= Z.stuckLoc then
+                        local d = (v.Position - pos).Magnitude
+                        if not dist or d < dist then loc, dist = v, d end
+                    end
+                end
+            end
+        end
+        if not loc then
+            for _, v in ipairs(CS:GetTagged("DeliveryLocation")) do
+                if v:IsA("BasePart") and v.Parent then
+                    if not skipLast or not deliveryUtil.IsLastDeliveryLocation(plr, v) then
+                        local d = (v.Position - pos).Magnitude
+                        if not dist or d < dist then loc, dist = v, d end
+                    end
+                end
+            end
+        end
+        return loc
+    end
+
+    -- ---- trailer finder ----
+    local function owningModel(inst)
+        local parent = inst
+        while parent and not parent:IsA("Model") do parent = parent.Parent end
+        return parent
+    end
+    local function pivotPos(m)
+        local ok, pos = pcall(function() return m:GetPivot().Position end)
+        return ok and pos or nil
+    end
+    local function nameLooksLikeTrailer(name, wide)
+        if name:find("trailer") or name:find("cargo") or name:find("container") or name:find("box") or name:find("towable") then return true end
+        return wide and (name:find("storage") or name:find("hitch") or name:find("tow")) or false
+    end
+    local function getTrailer(carModel)
+        if not carModel then return nil end
+        local carPos = carModel:GetPivot().Position
+        local carParts = {}
+        for _, v in ipairs(carModel:GetDescendants()) do
+            if v:IsA("BasePart") then carParts[v] = true end
+        end
+
+        local carData = vehicleUtil.getPlayerData(plr)
+        if carData then
+            for _, key in ipairs({ "Trailer", "trailer", "TrailerModel", "AttachedTrailer", "CargoTrailer", "TrailerData", "Towable", "towable", "TowableModel", "AttachedTowable" }) do
+                if carData[key] then
+                    if typeof(carData[key]) == "Instance" and carData[key]:IsA("Model") then
+                        return carData[key]
+                    elseif type(carData[key]) == "table" and carData[key].Model then
+                        return carData[key].Model
+                    end
+                end
+            end
+        end
+
+        if carModel.Parent then
+            for _, child in ipairs(carModel.Parent:GetChildren()) do
+                if child:IsA("Model") and child ~= carModel then
+                    local pos = pivotPos(child)
+                    if pos and (pos - carPos).Magnitude < 150 and nameLooksLikeTrailer(child.Name:lower(), false) then return child end
+                end
+            end
+        end
+
+        for _, v in ipairs(carModel:GetDescendants()) do
+            if v:IsA("Attachment") then
+                for _, child in ipairs(v:GetChildren()) do
+                    if child:IsA("Constraint") then
+                        local otherAtt = child.Attachment0 == v and child.Attachment1 or child.Attachment0
+                        if otherAtt and otherAtt.Parent and not carParts[otherAtt.Parent] then
+                            local parent = owningModel(otherAtt.Parent)
+                            if parent and parent ~= carModel then return parent end
+                        end
+                    end
+                end
+            end
+        end
+
+        for _, obj in ipairs(Workspace:GetDescendants()) do
+            if obj:IsA("Constraint") then
+                local att0, att1 = obj.Attachment0, obj.Attachment1
+                if att0 and att1 and att0.Parent and att1.Parent then
+                    local in0, in1 = carParts[att0.Parent], carParts[att1.Parent]
+                    local other
+                    if in0 and not in1 then other = att1.Parent elseif in1 and not in0 then other = att0.Parent end
+                    if other then
+                        local parent = owningModel(other)
+                        if parent and parent ~= carModel then return parent end
+                    end
+                end
+            end
+        end
+
+        for _, obj in ipairs(Workspace:GetDescendants()) do
+            if obj:IsA("Model") and obj ~= carModel and nameLooksLikeTrailer(obj.Name:lower(), true) then
+                local pos = pivotPos(obj)
+                if pos and (pos - carPos).Magnitude < 200 then return obj end
+            end
+        end
+
+        for _, tag in ipairs({ "VehicleTrailer", "Trailer", "DeliveryTrailer", "TrailerVehicle", "CargoTrailer", "TruckTrailer", "Towable", "VehicleTowable" }) do
+            for _, v in ipairs(CS:GetTagged(tag)) do
+                if v ~= carModel then
+                    local m = v:IsA("Model") and v or (v:IsA("BasePart") and owningModel(v.Parent) or nil)
+                    if m and m ~= carModel then
+                        local pos = pivotPos(m)
+                        if pos and (pos - carPos).Magnitude < 200 then return m end
+                    end
+                end
+            end
+        end
+
+        for _, obj in ipairs(Workspace:GetDescendants()) do
+            if obj:IsA("Model") and obj ~= carModel then
+                local hasWheel = false
+                for _, v in ipairs(obj:GetDescendants()) do
+                    if v:IsA("BasePart") and v.Name:lower():find("wheel") then hasWheel = true break end
+                end
+                if hasWheel then
+                    local pos = pivotPos(obj)
+                    if pos and (pos - carPos).Magnitude < 100 then return obj end
+                end
+            end
+        end
+        return nil
+    end
+
+    local function getTrailerWeightPart(trailerModel)
+        for _, name in ipairs({ "WeightPart", "Weight", "Chassis", "Main", "Body", "Hitbox", "DrivePart", "Core" }) do
+            local part = trailerModel:FindFirstChild(name, true)
+            if part and part:IsA("BasePart") then return part end
+        end
+        if trailerModel.PrimaryPart and trailerModel.PrimaryPart:IsA("BasePart") then return trailerModel.PrimaryPart end
+        for _, v in ipairs(trailerModel:GetDescendants()) do
+            if v:IsA("BasePart") then return v end
+        end
+        return nil
+    end
+
+    -- ---- stabilizer / hover / teleport ----
+    local function stabilizeModel(model)
+        for _, v in ipairs(model:GetDescendants()) do
+            if v:IsA("BasePart") then
+                v.AssemblyLinearVelocity = Vector3.zero
+                v.AssemblyAngularVelocity = Vector3.zero
+            end
+        end
+    end
+    local function clearHover()
+        if Z.hover then Z.hover:Destroy() Z.hover = nil end
+        if Z.trailerHover then Z.trailerHover:Destroy() Z.trailerHover = nil end
+    end
+    local function applyHover(part)
+        local bv = Instance.new("BodyVelocity")
+        bv.MaxForce = Vector3.new(1e9, 1e9, 1e9)
+        bv.Velocity = Vector3.zero
+        bv.Parent = part
+        return bv
+    end
+
+    local function tp(cf)
+        local char = plr.Character
+        if not char then return end
+        local car = vehicleUtil.getPlayerData(plr)
+        local chassis = vehicles.getActiveChassisController()
+
+        if car and car.Model and car.WeightPart then
+            if chassis then chassis.Teleporting = true end
+            Z.isTransitioning = true
+
+            local trailer = getTrailer(car.Model)
+            local trailerWeight, trailerOffset
+            if trailer then
+                Z.lastTrailerFound = trailer
+                trailerWeight = getTrailerWeightPart(trailer)
+                if trailerWeight then
+                    trailerOffset = car.WeightPart.CFrame:ToObjectSpace(trailerWeight.CFrame)
+                end
+            else
+                Z.lastTrailerFound = nil
+            end
+
+            clearHover()
+            stabilizeModel(car.Model)
+            if trailer then stabilizeModel(trailer) end
+
+            tpGuard.AuthorizeNextTeleport()
+            car.Model.PrimaryPart = car.WeightPart
+            car.Model:SetPrimaryPartCFrame(cf)
+            car.WeightPart.Anchored = false
+            Z.hover = applyHover(car.WeightPart)
+
+            local trailerCF
+            if trailer and trailerWeight and trailerOffset then
+                trailerCF = cf:ToWorldSpace(trailerOffset)
+                trailer.PrimaryPart = trailerWeight
+                pcall(function() trailer:SetPrimaryPartCFrame(trailerCF) end)
+                trailerWeight.Anchored = false
+                Z.trailerHover = applyHover(trailerWeight)
+            end
+
+            stabilizeModel(car.Model)
+            if trailer then stabilizeModel(trailer) end
+
+            Z.lockedCarCF, Z.lockedTrailerCF, Z.lockedTrailer, Z.lockedTrailerWeight = cf, trailerCF, trailer, trailerWeight
+
+            task.delay(0.5, function()
+                clearHover()
+                Z.isTransitioning = false
+            end)
+            task.defer(function()
+                if chassis then chassis.Teleporting = false end
+            end)
+        else
+            clearHover()
+            char:PivotTo(cf)
+            local hrp = char:FindFirstChild("HumanoidRootPart")
+            if hrp then
+                Z.hover = applyHover(hrp)
+                hrp.AssemblyLinearVelocity = Vector3.zero
+                hrp.AssemblyAngularVelocity = Vector3.zero
+                task.delay(0.5, clearHover)
+            end
+        end
+    end
+
+    -- ---- trailer respawn (seven timed steps, as in the original) ----
+    local function adoptTrailer(newTrailer)
+        Z.lastTrailerFound = newTrailer
+        local newWeight = getTrailerWeightPart(newTrailer)
+        if newWeight and Z.lockedCarCF then
+            local offset = Z.lockedCarCF:ToObjectSpace(newWeight.CFrame)
+            Z.lockedTrailer = newTrailer
+            Z.lockedTrailerWeight = newWeight
+            Z.lockedTrailerCF = Z.lockedCarCF:ToWorldSpace(offset)
+        end
+    end
+    local function trailerNow()
+        local car = vehicleUtil.getPlayerData(plr)
+        return car and car.Model and getTrailer(car.Model) or nil
+    end
+    local function respawnTrailer()
+        if Z.respawningTrailer then return end
+        if tick() - Z.lastRespawnAttempt < 5 then return end
+        Z.respawningTrailer = true
+        Z.lastRespawnAttempt = tick()
+        Z.respawnCount += 1
+        log("trailer despawned, starting respawn")
+        Z.lockedTrailerCF, Z.lockedTrailer, Z.lockedTrailerWeight, Z.lastTrailerFound = nil, nil, nil, nil
+
+        fireRemote("SpawnTowable")
+        if carTrailerUtil then
+            for _, methodName in ipairs({ "spawnTrailer", "SpawnTrailer", "respawnTrailer", "RespawnTrailer", "createTrailer", "CreateTrailer", "attachTrailer", "AttachTrailer", "requestTrailer", "RequestTrailer", "spawnTowable", "SpawnTowable", "respawnTowable", "RespawnTowable" }) do
+                if carTrailerUtil[methodName] then
+                    pcall(carTrailerUtil[methodName], plr)
+                    pcall(carTrailerUtil[methodName])
+                end
+            end
+        end
+
+        task.delay(1, function()
+            if not Z.running then Z.respawningTrailer = false return end
+            local t = trailerNow()
+            if t then adoptTrailer(t) Z.respawningTrailer = false return end
+            fireRemote("TowableSpawnMoreThanOne")
+        end)
+        task.delay(2, function()
+            if not Z.running then Z.respawningTrailer = false return end
+            local t = trailerNow()
+            if t then adoptTrailer(t) Z.respawningTrailer = false return end
+            local char = plr.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            if hrp then
+                local loc = getLoc(hrp.Position, true) or getLoc(hrp.Position)
+                if loc then
+                    fireRemote("DeliveryLocationInteracted", loc)
+                    Z.curLoc = loc
+                end
+            end
+        end)
+        task.delay(3, function()
+            if not Z.running then Z.respawningTrailer = false return end
+            local t = trailerNow()
+            if t then adoptTrailer(t) Z.respawningTrailer = false return end
+            fireRemote("RequestStartJobSession", "Delivery", "deliveryHub")
+            Z.curTarget, Z.curLoc, Z.curPhase, Z.lastTick = nil, nil, nil, nil
+            Z.lockedCarCF, Z.lockedTrailerCF = nil, nil
+        end)
+        task.delay(5, function()
+            if not Z.running then Z.respawningTrailer = false return end
+            fireRemote("SpawnTowable")
+            local char = plr.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            if hrp then
+                local loc = getLoc(hrp.Position, true) or getLoc(hrp.Position)
+                if loc then
+                    tp(CFrame.new(loc.Position + Vector3.new(0, 3.5, 0)))
+                    fireRemote("DeliveryLocationInteracted", loc)
+                    Z.curLoc = loc
+                end
+            end
+        end)
+        task.delay(7, function()
+            if not Z.running then Z.respawningTrailer = false return end
+            local t = trailerNow()
+            if t then adoptTrailer(t) else log("trailer respawn failed after all attempts") end
+            Z.respawningTrailer = false
+        end)
+    end
+
+    -- ---- heartbeat: keep the car and trailer locked on the target ----
+    track(RunService.Heartbeat:Connect(function()
+        if not Z.running or not modulesOk then return end
+        local char = plr.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if hrp then hrp.Anchored = false end
+        if hum and Z.hover and Z.hover.Parent == hrp then hum:ChangeState(Enum.HumanoidStateType.Freefall) end
+
+        if Z.lockEnabled and Z.lockedCarCF and not Z.isTransitioning and not Z.respawningTrailer then
+            local car = vehicleUtil.getPlayerData(plr)
+            if car and car.Model and car.WeightPart then
+                if (car.WeightPart.Position - Z.lockedCarCF.Position).Magnitude > 3 then
+                    local chassis = vehicles.getActiveChassisController()
+                    if chassis then chassis.Teleporting = true end
+                    tpGuard.AuthorizeNextTeleport()
+                    car.Model.PrimaryPart = car.WeightPart
+                    car.Model:SetPrimaryPartCFrame(Z.lockedCarCF)
+                    car.WeightPart.AssemblyLinearVelocity = Vector3.zero
+                    car.WeightPart.AssemblyAngularVelocity = Vector3.zero
+                    if Z.lockedTrailer and Z.lockedTrailer.Parent and Z.lockedTrailerWeight and Z.lockedTrailerWeight.Parent and Z.lockedTrailerCF then
+                        Z.lockedTrailer.PrimaryPart = Z.lockedTrailerWeight
+                        pcall(function() Z.lockedTrailer:SetPrimaryPartCFrame(Z.lockedTrailerCF) end)
+                        Z.lockedTrailerWeight.AssemblyLinearVelocity = Vector3.zero
+                        Z.lockedTrailerWeight.AssemblyAngularVelocity = Vector3.zero
+                    end
+                    task.defer(function()
+                        if chassis then chassis.Teleporting = false end
+                    end)
+                end
+            end
+        end
+    end))
+
+    -- ---- full reset when the job stalls ----
+    local function fullReset(hrp)
+        Z.stallCount += 1
+        local originalPos = hrp.Position
+        Z.curTarget, Z.curLoc, Z.curPhase, Z.dropAt, Z.lastTick, Z.lastFire = nil, nil, nil, nil, nil, nil
+        Z.stateStallTarget, Z.stateStallPhase, Z.stateStallTime = nil, nil, nil
+        Z.expectedZone, Z.outOfZoneTime = nil, nil
+        Z.lockedCarCF, Z.lockedTrailerCF, Z.lockedTrailer, Z.lockedTrailerWeight = nil, nil, nil, nil
+        Z.isTransitioning = true
+
+        tp(CFrame.new(originalPos + Vector3.new(math.random(-800, 800), 500, math.random(-800, 800))))
+
+        task.delay(1, function()
+            if not Z.running then return end
+            tp(CFrame.new(originalPos + Vector3.new(0, 3.5, 0)))
+            local freshLoc = getLoc(originalPos, true) or getLoc(originalPos)
+            if freshLoc then
+                fireRemote("DeliveryLocationInteracted", freshLoc)
+                Z.curLoc = freshLoc
+            end
+        end)
+        task.delay(2.5, function()
+            if not Z.running then return end
+            if not delivery.GetCurrentDeliveryState() then
+                local altLoc = getLoc(hrp.Position, true) or getLoc(hrp.Position)
+                if altLoc then
+                    tp(CFrame.new(altLoc.Position + Vector3.new(0, 3.5, 0)))
+                    fireRemote("DeliveryLocationInteracted", altLoc)
+                    Z.curLoc = altLoc
+                end
+            end
+        end)
+        for _, delay in ipairs({ 4, 8 }) do
+            task.delay(delay, function()
+                if not Z.running then return end
+                if not delivery.GetCurrentDeliveryState() then
+                    fireRemote("RequestStartJobSession", "Delivery", "deliveryHub")
+                    Z.curTarget, Z.curLoc, Z.curPhase, Z.lastTick = nil, nil, nil, nil
+                end
+            end)
+        end
+        Z.lastMoney, Z.lastMoneyCheck = nil, nil
+    end
+
+    -- ---- main step (called every 0.1 s while running) ----
+    local function step()
+        local char = plr.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        if not hrp then return end
+        local now = tick()
+        local currentMoney = getMoney()
+
+        if Z.lastTrailerFound and not Z.lastTrailerFound.Parent and not Z.respawningTrailer then respawnTrailer() end
+
+        if currentMoney ~= nil then
+            if Z.lastMoney == nil then
+                Z.lastMoney, Z.lastMoneyCheck = currentMoney, now
+            elseif now - (Z.lastMoneyCheck or now) >= 15 then
+                if currentMoney <= (Z.lastMoney or 0) then fullReset(hrp) end
+                Z.lastMoney, Z.lastMoneyCheck = currentMoney, now
+            end
+            Z.lastValidMoney = currentMoney
+        elseif Z.lastMoneyCheck and now - Z.lastMoneyCheck > 20 then
+            fullReset(hrp)
+            Z.lastMoney, Z.lastMoneyCheck = nil, nil
+        end
+
+        if Z.curTarget and Z.curPhase then
+            if Z.curTarget == Z.stateStallTarget and Z.curPhase == Z.stateStallPhase then
+                if now - (Z.stateStallTime or now) > 20 then fullReset(hrp) end
+            else
+                Z.stateStallTarget, Z.stateStallPhase, Z.stateStallTime = Z.curTarget, Z.curPhase, now
+            end
+        else
+            Z.stateStallTarget, Z.stateStallPhase, Z.stateStallTime = nil, nil, nil
+        end
+
+        if Z.expectedZone then
+            if (hrp.Position - Z.expectedZone).Magnitude > 30 then
+                if Z.outOfZoneTime == nil then
+                    Z.outOfZoneTime = now
+                elseif now - Z.outOfZoneTime > 5 then
+                    tp(CFrame.new(Z.expectedZone + Vector3.new(0, 3.5, 0)))
+                end
+            else
+                Z.outOfZoneTime = nil
+            end
+        end
+
+        if plr:GetAttribute("JobId") ~= "Delivery" then
+            fireRemote("RequestStartJobSession", "Delivery", "deliveryHub")
+            Z.curTarget, Z.curLoc, Z.curPhase, Z.lastTick = nil, nil, nil, nil
+            Z.expectedZone = nil
+            task.wait(0.5)
+            return
+        end
+
+        local state = delivery.GetCurrentDeliveryState()
+        local target, phase
+        if state then
+            Z.lastTick = nil
+            local carried = state.ItemsCarried or 0
+            local cap = state.MaxCapacity or carried
+            local full = carried >= cap
+            local noMore = state.PackagesRemainingAtPickup == 0
+            if carried > 0 and (full or noMore) then
+                phase = "drop"
+                Z.dropAt = Z.dropAt or tick() + 4.5
+                if tick() >= Z.dropAt then
+                    target = state.DestinationPosition
+                    Z.expectedZone = state.DestinationPosition
+                else
+                    target = state.PickupPosition
+                    Z.expectedZone = state.PickupPosition
+                end
+            else
+                Z.dropAt = nil
+                phase = "pickup"
+                target = state.PickupPosition
+                Z.expectedZone = state.PickupPosition
+            end
+        else
+            Z.lastTick = Z.lastTick or tick()
+            if tick() - Z.lastTick > 0.25 then
+                local loc = getLoc(hrp.Position, true) or getLoc(hrp.Position)
+                phase = "new"
+                target = loc and loc.Position
+                Z.expectedZone = target
+            end
+        end
+
+        if target then
+            if target ~= Z.curTarget or phase ~= Z.curPhase then
+                Z.lockedCarCF, Z.lockedTrailerCF = nil, nil
+                Z.isTransitioning = true
+                tp(CFrame.new(target + Vector3.new(0, 3.5, 0)))
+                Z.curTarget, Z.curPhase = target, phase
+            end
+            local loc = getLoc(target)
+            if loc then
+                if loc ~= Z.curLoc then
+                    fireRemote("DeliveryLocationInteracted", loc)
+                    Z.curLoc, Z.lastFire = loc, tick()
+                elseif tick() - (Z.lastFire or 0) > 1 then
+                    fireRemote("DeliveryLocationInteracted", loc)
+                    Z.lastFire = tick()
+                end
+            end
+        end
+    end
+
+    task.spawn(function()
+        while Alive and task.wait(0.1) do
+            if Z.running and modulesOk then
+                local ok, err = pcall(step)
+                if not ok then log("step error: " .. tostring(err)) task.wait(1) end
+            end
+        end
+    end)
+
+    local function setRunning(v)
+        if v and not modulesOk then Z.running = false return end
+        Z.running = v and true or false
+        resetRun()
+        if Z.running then Z.startTime = tick() else clearHover() end
+    end
+
+    T3.ordersStop = function()
+        Z.running = false
+        resetRun()
+        clearHover()
+    end
+
+    -- ---- page ----
+    createNavButton("Orders", 5, "▣")
+    local ordersPage = createPage("Orders")
+
+    local rows = {}
+    do
+        local _, body = createCard(ordersPage, "Auto Delivery", 1)
+        createToggle(body, "Auto Delivery", 1, function() return Z.running end, setRunning, function() return not modulesOk end,
+            modulesOk and "Runs the Delivery job: picks up and drops orders on its own." or ("Missing game modules: " .. table.concat(missing, ", ")))
+        local _, stats = createCard(ordersPage, "Stats", 2)
+        local labels = { "Status", "Current Money", "Earned", "Runtime", "Income", "Stalls", "Respawns", "Zone", "Trailer", "Lock", "AFK" }
+        for i, name in ipairs(labels) do rows[name] = createInfoRow(stats, name, "---", i) end
+    end
+
+    local function paint(label, text, color)
+        if label and label.Parent then
+            label.Text = text
+            label.TextColor3 = color or Theme.Text
+        end
+    end
+    local GREEN, AMBER, RED, GREY = Color3.fromRGB(120, 255, 120), Color3.fromRGB(255, 200, 80), Color3.fromRGB(255, 100, 100), Theme.TextDim
+
+    task.spawn(function()
+        while Alive and task.wait(0.5) do
+            local elapsed = Z.running and (tick() - Z.startTime) or 0
+            paint(rows.Runtime, string.format("%02d:%02d:%02d", math.floor(elapsed / 3600), math.floor((elapsed % 3600) / 60), math.floor(elapsed % 60)))
+
+            local currentMoney = getMoney()
+            if currentMoney ~= nil then
+                paint(rows["Current Money"], "$" .. tostring(currentMoney))
+                if Z.lastMoneyValue ~= nil and currentMoney > Z.lastMoneyValue then
+                    Z.totalEarned += currentMoney - Z.lastMoneyValue
+                end
+                Z.lastMoneyValue = currentMoney
+            end
+            paint(rows.Earned, "$" .. tostring(Z.totalEarned))
+            paint(rows.Stalls, tostring(Z.stallCount))
+            paint(rows.Respawns, tostring(Z.respawnCount))
+            paint(rows.Status, Z.running and "ON" or "OFF", Z.running and GREEN or RED)
+
+            if Z.lastTrailerFound and Z.lastTrailerFound.Parent then paint(rows.Trailer, "Found", GREEN)
+            elseif Z.respawningTrailer then paint(rows.Trailer, "Respawning...", AMBER)
+            else paint(rows.Trailer, "Not found", RED) end
+
+            if Z.lockEnabled and Z.lockedCarCF and not Z.isTransitioning then paint(rows.Lock, "Active", GREEN) else paint(rows.Lock, "OFF", GREY) end
+
+            local idle = tick() - Z.lastInputTime
+            if Z.afkTriggered then paint(rows.AFK, "Pressing W...", GREEN)
+            elseif idle >= 960 then paint(rows.AFK, "Triggering...", AMBER)
+            else paint(rows.AFK, string.format("%02d:%02d / 16:00", math.floor(idle / 60), math.floor(idle % 60)), idle > 720 and AMBER or Theme.Text) end
+
+            if not Z.running then
+                paint(rows.Zone, "OFF", GREY)
+            elseif Z.expectedZone then
+                local char = plr.Character
+                local hrp = char and char:FindFirstChild("HumanoidRootPart")
+                if hrp then
+                    local dist = (hrp.Position - Z.expectedZone).Magnitude
+                    if dist < 30 then paint(rows.Zone, "In range", GREEN) else paint(rows.Zone, string.format("%.0f studs away", dist), AMBER) end
+                end
+            else
+                paint(rows.Zone, "---")
+            end
+
+            if not Z.running then
+                paint(rows.Income, "OFF", GREY)
+            elseif currentMoney == nil then
+                paint(rows.Income, "---")
+            else
+                local now = tick()
+                if Z.lastMoneyCheck and Z.lastMoney and currentMoney > Z.lastMoney then
+                    paint(rows.Income, "Detected!", GREEN)
+                    Z.detectTimer = now
+                elseif now - Z.detectTimer < 3 then
+                    paint(rows.Income, "Detected!", GREEN)
+                else
+                    paint(rows.Income, "Waiting...", AMBER)
+                end
+            end
+        end
+    end)
+end)()
+
 do local g = getgenv and getgenv() if g and g.EggzyStopAt == "apl" then warn("[EggzyStop] stopped before: apl") do return end end end
 -- ===================== ANIME PIXEL LEGENDS =====================
 -- Game page built into the hub. Everything that reads the game (Remotes, Shared/Client modules, "Data" and "Battle" events) is UNVERIFIED on the current build.
@@ -38083,6 +39720,8 @@ T3.unloadHub = function()
     pcall(T3.stopAim)
     pcall(T3.chessStop) -- clears any Best Play ESP outline left on the real game's own board
     pcall(T3.bladeStop) -- releases a held click and turns Blade Ball auto parry off
+    pcall(T3.deStop) -- Driving Empire: stops farm/arrest/drive loops, removes ESP, platform and body movers
+    pcall(T3.ordersStop) -- Driving Empire Orders: stops auto delivery, clears hover movers
     pcall(T3.throwStop) -- tears down the Throw Food For Animals window, hooks and loops
     pcall(T3.snipeStop) -- tears down the Snipe For Animals window, farm loop and connections
     pcall(T3.settingsStop) -- Settings page: restores hidden players / prompts, removes the black screen
