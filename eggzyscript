@@ -200,7 +200,7 @@ local Config = {
     BuildNote = "v1.7.350-anticheat-evasion",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 474 },
+    Version = { Tweaks = 476 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -32251,7 +32251,7 @@ end)()
     -- all mutable state in one table (keeps every function under the upvalue limit)
     local Z = {
         running = false, startTime = 0, totalEarned = 0, lastMoneyValue = nil, stallCount = 0, respawnCount = 0,
-        lastTrailerFound = nil, respawningTrailer = false, lastRespawnAttempt = 0,
+        lastTrailerFound = nil, trackedWeight = nil, respawnNote = "-", respawningTrailer = false, lastRespawnAttempt = 0,
         lockEnabled = true, lockedCarCF = nil, lockedTrailerCF = nil, lockedTrailer = nil, lockedTrailerWeight = nil, isTransitioning = false,
         lastMoney = nil, lastMoneyCheck = nil, lastValidMoney = nil,
         curTarget = nil, curLoc = nil, curPhase = nil, lastTick = nil, lastFire = nil, dropAt = nil,
@@ -32272,7 +32272,11 @@ end)()
         if not r then return false end
         local args = table.pack(...)
         return (pcall(function()
-            if r:IsA("RemoteFunction") then r:InvokeServer(table.unpack(args, 1, args.n)) else r:FireServer(table.unpack(args, 1, args.n)) end
+            if r:IsA("RemoteFunction") then
+                task.spawn(function() pcall(r.InvokeServer, r, table.unpack(args, 1, args.n)) end)
+            else
+                r:FireServer(table.unpack(args, 1, args.n))
+            end
         end))
     end
 
@@ -32495,6 +32499,19 @@ end)()
         return nil
     end
 
+    -- A trailer counts as gone when the model left Workspace, its tracked weight part was destroyed (fallen parts are destroyed
+    -- but the empty model can stay parented), or the model has no parts left. The old check only looked at model.Parent.
+    local function trailerAlive(t)
+        if not t or not t.Parent or not t:IsDescendantOf(Workspace) then return false end
+        local w = Z.trackedWeight
+        if w then return w:IsDescendantOf(Workspace) end
+        return getTrailerWeightPart(t) ~= nil
+    end
+    local function setTracked(t)
+        Z.lastTrailerFound = t
+        Z.trackedWeight = t and getTrailerWeightPart(t) or nil
+    end
+
     -- ---- stabilizer / hover / teleport ----
     local function stabilizeModel(model)
         for _, v in ipairs(model:GetDescendants()) do
@@ -32529,13 +32546,13 @@ end)()
             local trailer = getTrailer(car.Model)
             local trailerWeight, trailerOffset
             if trailer then
-                Z.lastTrailerFound = trailer
-                trailerWeight = getTrailerWeightPart(trailer)
+                setTracked(trailer)
+                trailerWeight = Z.trackedWeight
                 if trailerWeight then
                     trailerOffset = car.WeightPart.CFrame:ToObjectSpace(trailerWeight.CFrame)
                 end
             else
-                Z.lastTrailerFound = nil
+                setTracked(nil)
             end
 
             clearHover()
@@ -32583,9 +32600,11 @@ end)()
     end
 
     -- ---- trailer respawn (seven timed steps, as in the original) ----
-    local function adoptTrailer(newTrailer)
-        Z.lastTrailerFound = newTrailer
-        local newWeight = getTrailerWeightPart(newTrailer)
+    local function adoptTrailer(newTrailer, how)
+        setTracked(newTrailer)
+        Z.respawnNote = "Trailer back (" .. tostring(how) .. ")"
+        log("trailer respawned: " .. tostring(how))
+        local newWeight = Z.trackedWeight
         if newWeight and Z.lockedCarCF then
             local offset = Z.lockedCarCF:ToObjectSpace(newWeight.CFrame)
             Z.lockedTrailer = newTrailer
@@ -32603,8 +32622,10 @@ end)()
         Z.respawningTrailer = true
         Z.lastRespawnAttempt = tick()
         Z.respawnCount += 1
+        Z.respawnNote = "Started"
         log("trailer despawned, starting respawn")
-        Z.lockedTrailerCF, Z.lockedTrailer, Z.lockedTrailerWeight, Z.lastTrailerFound = nil, nil, nil, nil
+        Z.lockedTrailerCF, Z.lockedTrailer, Z.lockedTrailerWeight = nil, nil, nil
+        setTracked(nil)
 
         fireRemote("SpawnTowable")
         if carTrailerUtil then
@@ -32619,13 +32640,14 @@ end)()
         task.delay(1, function()
             if not Z.running then Z.respawningTrailer = false return end
             local t = trailerNow()
-            if t then adoptTrailer(t) Z.respawningTrailer = false return end
+            if t then adoptTrailer(t, "1 s SpawnTowable") Z.respawningTrailer = false return end
+            Z.respawnNote = "1 s: no trailer, TowableSpawnMoreThanOne"
             fireRemote("TowableSpawnMoreThanOne")
         end)
         task.delay(2, function()
             if not Z.running then Z.respawningTrailer = false return end
             local t = trailerNow()
-            if t then adoptTrailer(t) Z.respawningTrailer = false return end
+            if t then adoptTrailer(t, "2 s TowableSpawnMoreThanOne") Z.respawningTrailer = false return end
             local char = plr.Character
             local hrp = char and char:FindFirstChild("HumanoidRootPart")
             if hrp then
@@ -32639,7 +32661,8 @@ end)()
         task.delay(3, function()
             if not Z.running then Z.respawningTrailer = false return end
             local t = trailerNow()
-            if t then adoptTrailer(t) Z.respawningTrailer = false return end
+            if t then adoptTrailer(t, "3 s after re-interact") Z.respawningTrailer = false return end
+            Z.respawnNote = "3 s: restarting job session"
             fireRemote("RequestStartJobSession", "Delivery", "deliveryHub")
             Z.curTarget, Z.curLoc, Z.curPhase, Z.lastTick = nil, nil, nil, nil
             Z.lockedCarCF, Z.lockedTrailerCF = nil, nil
@@ -32661,7 +32684,7 @@ end)()
         task.delay(7, function()
             if not Z.running then Z.respawningTrailer = false return end
             local t = trailerNow()
-            if t then adoptTrailer(t) else log("trailer respawn failed after all attempts") end
+            if t then adoptTrailer(t, "7 s final check") else Z.respawnNote = "FAILED after all steps" log("trailer respawn failed after all attempts") end
             Z.respawningTrailer = false
         end)
     end
@@ -32752,7 +32775,7 @@ end)()
         local now = tick()
         local currentMoney = getMoney()
 
-        if Z.lastTrailerFound and not Z.lastTrailerFound.Parent and not Z.respawningTrailer then respawnTrailer() end
+        if Z.lastTrailerFound and not trailerAlive(Z.lastTrailerFound) and not Z.respawningTrailer then respawnTrailer() end
 
         if currentMoney ~= nil then
             if Z.lastMoney == nil then
@@ -32883,7 +32906,7 @@ end)()
         createToggle(body, "Auto Delivery", 1, function() return Z.running end, setRunning, function() return not modulesOk end,
             modulesOk and "Runs the Delivery job: picks up and drops orders on its own." or ("Missing game modules: " .. table.concat(missing, ", ")))
         local _, stats = createCard(ordersPage, "Stats", 2)
-        local labels = { "Status", "Current Money", "Earned", "Runtime", "Income", "Stalls", "Respawns", "Zone", "Trailer", "Lock", "AFK" }
+        local labels = { "Status", "Current Money", "Earned", "Runtime", "Income", "Stalls", "Respawns", "Respawn Log", "Zone", "Trailer", "Lock", "AFK" }
         for i, name in ipairs(labels) do rows[name] = createInfoRow(stats, name, "---", i) end
     end
 
@@ -32911,9 +32934,10 @@ end)()
             paint(rows.Earned, "$" .. tostring(Z.totalEarned))
             paint(rows.Stalls, tostring(Z.stallCount))
             paint(rows.Respawns, tostring(Z.respawnCount))
+            paint(rows["Respawn Log"], Z.respawnNote)
             paint(rows.Status, Z.running and "ON" or "OFF", Z.running and GREEN or RED)
 
-            if Z.lastTrailerFound and Z.lastTrailerFound.Parent then paint(rows.Trailer, "Found", GREEN)
+            if Z.lastTrailerFound and trailerAlive(Z.lastTrailerFound) then paint(rows.Trailer, "Found", GREEN)
             elseif Z.respawningTrailer then paint(rows.Trailer, "Respawning...", AMBER)
             else paint(rows.Trailer, "Not found", RED) end
 
@@ -39775,8 +39799,11 @@ Config.RellFarm = {
     CoinsPath    = { "Main", "Ryo2", "amt" }, -- under PlayerGui, from the DogeHub V2 script (unverified)
     Poll         = 2,      -- seconds between reads of the amount
     RemoteWait   = 30,     -- seconds to wait for startevent, gamepasses and choosevill to exist after a fresh server loads (uncalibrated)
-    LoadWait     = 8,      -- seconds to let a fresh private server load before the village call (uncalibrated)
-    VillageWait  = 4,      -- seconds between the village call and the kage call (uncalibrated)
+    LoadWait     = 4,      -- seconds to wait AFTER the server is ready (character, choosevill remote and Main GUI exist) before the village call (uncalibrated; was a flat 8 s counted from hub load)
+    ReadyMax     = 40,     -- seconds to wait for that readiness before sending the village call anyway
+    PreFire      = true,   -- the queued teleport payload sends the village and kage calls itself, in parallel with the hub download and compile (the slow part on Delta). false = old behavior
+    PreFireSettle = 8,     -- seconds after readiness before the payload's village call (uncalibrated; the old flat wait was 8 s)
+    VillageWait  = 3.5,    -- seconds between the village call and the kage call (the capture shows 3.5 s)
     KageWait     = 4,      -- seconds after the kage call before the first amount check (uncalibrated)
     SecondCheckWait = 5,   -- seconds between the first amount check (the label shows 0 right after loading) and the second one, which is the real amount and the baseline (uncalibrated)
     UnreadableMax = 30,    -- seconds the amount may stay unreadable before the farm stops
@@ -39859,6 +39886,44 @@ function T3.rellFire(call, what)
     return true
 end
 
+-- Lua source for the queued payload: sends the village and kage calls as soon as the new server is ready, in parallel with the hub download and compile.
+-- Sets getgenv().EggzyRellPre to "pending", then "done" (or nil on failure, which makes the hub send the calls itself). Empty string when PreFire is off or a call is not a plain remote call.
+function T3.rellPreFireCode()
+    local R = Config.RellFarm
+    if not R.PreFire then return "" end
+    local function lit(v)
+        if type(v) == "number" or type(v) == "boolean" then return tostring(v) end
+        if type(v) == "string" then return string.format("%q", v) end
+        return nil
+    end
+    local function callSrc(call)
+        if type(call) ~= "table" or type(call.remote) ~= "string" or type(call.args) ~= "table" then return nil end
+        local parts = {}
+        for i = 1, #call.args do
+            local l = lit(call.args[i])
+            if not l then return nil end
+            parts[#parts + 1] = l
+        end
+        return string.format("lp:WaitForChild(%q, %d):FireServer(%s)", call.remote, R.ReadyMax, table.concat(parts, ", "))
+    end
+    local v, k = callSrc(R.VillageCall), callSrc(R.KageCall)
+    if not (v and k) then return "" end
+    return 'getgenv().EggzyRellPre = "pending"\n'
+        .. 'task.spawn(function()\n'
+        .. '  local lp = game:GetService("Players").LocalPlayer\n'
+        .. '  local ok = pcall(function()\n'
+        .. '    local t0 = os.clock()\n'
+        .. '    lp:WaitForChild("choosevill", ' .. R.ReadyMax .. ')\n'
+        .. '    repeat task.wait(0.25) until (lp.Character and lp.Character:FindFirstChild("HumanoidRootPart") and lp:FindFirstChildOfClass("PlayerGui") and lp:FindFirstChildOfClass("PlayerGui"):FindFirstChild("Main")) or os.clock() - t0 > ' .. R.ReadyMax .. '\n'
+        .. '    task.wait(' .. R.PreFireSettle .. ')\n'
+        .. '    ' .. v .. '\n'
+        .. '    task.wait(' .. R.VillageWait .. ')\n'
+        .. '    ' .. k .. '\n'
+        .. '  end)\n'
+        .. '  getgenv().EggzyRellPre = ok and "done" or nil\n'
+        .. 'end)\n'
+end
+
 -- returns only when the hop did NOT happen (a successful teleport ends this script); the value is the reason
 function T3.rellHop(rounds)
     local R = Config.RellFarm
@@ -39889,7 +39954,7 @@ function T3.rellHop(rounds)
     local loader, note = T3.findReloadLoader()
     if not loader then return "no reload source for the hub: " .. tostring(note) end
     local code = 'repeat task.wait() until game:IsLoaded() and game:GetService("Players").LocalPlayer\n'
-        .. 'getgenv().EggzyRellFarmResume = ' .. string.format("%d", rounds or 0) .. '\n' .. loader
+        .. 'getgenv().EggzyRellFarmResume = ' .. string.format("%d", rounds or 0) .. '\n' .. T3.rellPreFireCode() .. loader
     if writefile then
         pcall(writefile, R.ResumeFile, table.concat({ tostring(os.time()), tostring(game.JobId), tostring(rounds) }, "|"))
     end
@@ -39908,6 +39973,15 @@ function T3.rellHop(rounds)
     end
     if writefile then pcall(writefile, R.ResumeFile, "0") end
     return "createprivateserver was sent but no teleport happened within " .. R.HopWait .. " s"
+end
+
+-- true when the player is far enough loaded for choosevill to be worth firing
+function T3.rellReady()
+    local ch = LocalPlayer.Character
+    if not (ch and ch:FindFirstChild("HumanoidRootPart")) then return false end
+    if not LocalPlayer:FindFirstChild("choosevill") then return false end
+    local gui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    return gui ~= nil and gui:FindFirstChild("Main") ~= nil
 end
 
 function T3.rellRun(rounds, resumed)
@@ -39929,17 +40003,37 @@ function T3.rellRun(rounds, resumed)
             State.RellFarm = false
             break
         end
-        say("in a private server, loading")
-        task.wait(R.LoadWait)
-        if not on() then break end
-        local sent, why = T3.rellFire(R.VillageCall, "VillageCall")
-        if not sent then say("stopped: " .. why .. " (join a village and become kage by hand with WrenchSpy running, then paste the log)") State.RellFarm = false break end
-        say("village call sent")
-        task.wait(R.VillageWait)
-        if not on() then break end
-        sent, why = T3.rellFire(R.KageCall, "KageCall")
-        if not sent then say("stopped: " .. why) State.RellFarm = false break end
-        say("kage call sent")
+        local genvR = {}
+        pcall(function() genvR = getgenv() end)
+        if not resumed then genvR.EggzyRellPre = nil end -- a stale flag from an earlier run must not skip the calls
+        local pre = resumed and R.PreFire and genvR.EggzyRellPre
+        resumed = false
+        if pre == "pending" or pre == "done" then
+            -- the queued payload is already sending (or has sent) the village and kage calls: wait for it instead of repeating them
+            say("village/kage calls are being sent by the teleport payload")
+            local tp0 = os.clock()
+            while on() and genvR.EggzyRellPre == "pending" and os.clock() - tp0 < R.ReadyMax + R.PreFireSettle + R.VillageWait + 15 do task.wait(0.5) end
+            if not on() then break end
+            if genvR.EggzyRellPre ~= "done" then say("payload did not finish, sending the calls from the hub") end
+        end
+        if genvR.EggzyRellPre ~= "done" then
+            say("in a private server, waiting for it to be ready")
+            local t0r = os.clock()
+            while on() and not T3.rellReady() and os.clock() - t0r < R.ReadyMax do task.wait(0.25) end
+            if not on() then break end
+            say("ready after " .. string.format("%.1f", os.clock() - t0r) .. " s")
+            task.wait(R.LoadWait)
+            if not on() then break end
+            local sent, why = T3.rellFire(R.VillageCall, "VillageCall")
+            if not sent then say("stopped: " .. why .. " (join a village and become kage by hand with WrenchSpy running, then paste the log)") State.RellFarm = false break end
+            say("village call sent")
+            task.wait(R.VillageWait)
+            if not on() then break end
+            sent, why = T3.rellFire(R.KageCall, "KageCall")
+            if not sent then say("stopped: " .. why) State.RellFarm = false break end
+            say("kage call sent")
+        end
+        genvR.EggzyRellPre = nil
         task.wait(R.KageWait)
         -- two checks: the label shows 0 for the first seconds after the server loads (from you), the second read is the real amount you already own and is the baseline
         local function readAmount()
