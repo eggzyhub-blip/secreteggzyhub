@@ -200,7 +200,7 @@ local Config = {
     BuildNote = "v1.7.350-anticheat-evasion",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 458 },
+    Version = { Tweaks = 468 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -512,6 +512,7 @@ local connections = {}
 local function track(c) connections[#connections + 1] = c; return c end
 local Alive = true
 
+do local g = getgenv and getgenv() if g and g.EggzyStopAt == "antitamper" then warn("[EggzyStop] stopped before: antitamper") do return end end end
 -- ===================== ANTI-TAMPER =====================
 -- Traps: executor calls to LogService:GetLogHistory (namecall and direct), executor connections on LogService.MessageOut,
 -- hooks on print / warn / the detection functions, and removal of our own history hook.
@@ -575,6 +576,13 @@ do
 
         local function trip(code)
             if tripped then return end
+            do
+                local gE = getgenv and getgenv() or {}
+                if gE.EggzyStopAt or gE.EggzySafe then
+                    rawWarn("[EggzyTamper] flagged " .. tostring(code) .. " (test mode: not kicking)")
+                    return
+                end
+            end
             tripped = true
             task.defer(function()
                 pcall(function()
@@ -654,8 +662,14 @@ do
 
         local found = scan()
         if found then
-            kick(found)
-            return
+            rawWarn("[EggzyTamper] startup scan flagged: " .. tostring(found))
+            local gE = getgenv and getgenv() or {}
+            if gE.EggzyStopAt or gE.EggzySafe then
+                rawWarn("[EggzyTamper] test mode (EggzyStopAt/EggzySafe): not kicking, continuing")
+            else
+                kick(found)
+                return
+            end
         end
 
         local trapDirect, trapNamecall = false, false
@@ -674,7 +688,9 @@ do
                 historyVerifiable = ok and hooked == true
             end
         end
-        if fromExecutor and wrap and hookMeta and methodName and not lightHere then
+        -- The game-wide __namecall hook costs frames in every game (it runs for every method call the game makes, Rivals makes a lot). It is only installed when the direct hook on
+        -- GetLogHistory above is missing or cannot be confirmed (isfunctionhooked), because a confirmed function hook already catches the method-call form too.
+        if fromExecutor and wrap and hookMeta and methodName and not lightHere and not (trapDirect and historyVerifiable) then
             -- stays installed after unload as a pass-through: later hooks (MM2 Silent Aim) may be chained on top of it
             trapNamecall = pcall(function()
                 local old
@@ -724,6 +740,195 @@ local State = {
     Blade = { AutoParry = true, Parries = 0, Target = nil, Speed = 0, Distance = nil, TTI = nil, LastHoldMs = nil, PingMs = nil, WindowUsedMs = nil, LastClick = nil, LastClickTarget = nil, LastMiss = nil, Hits = 0, Misses = 0, Reason = "starting" }, -- AutoParry starts ON like the pasted script; see Config.Blade
 }
 
+-- Tweak 467: the game is detected here, before the game-specific code below, so code for another game is never started.
+Config.Games = {
+    {
+        key = "shindo", name = "Shindo Life",
+        placeIds = { 5664805984, 4616652839, 5431071837, 4601350214, 5943872934 }, -- first four seen in EggzyHub_log.txt; 5943872934 from your "game not recognized" screenshot (name "[RPG] Open World")
+        gameIds = { 1511883870 },  -- from the same screenshot (GameId); matches every place in that game, including the Rell Coin farm place, if it belongs to the same game (not verified)
+        names = { "[rpg] open world" },
+        nameContains = "shindo", -- ASSUMPTION: every Shindo Life place (menu, open world, maps) has "shindo" in its Roblox place name; not checked, the open world's real name was not captured
+        -- Fallback for Shindo places not listed above (maps other than the menu): LocalPlayer holds the remotes/folders seen in your captures (startevent in WrenchSpy, statz in the training logs).
+        playerChildren = { "startevent", "statz" },
+    },
+    {
+        key = "mm2", name = "Murder Mystery 2",
+        placeIds = {}, -- UNSET: run print(game.PlaceId, game.GameId) in MM2 and paste the numbers here; matched by place name until then
+        gameIds = {},  -- UNSET
+        names = { "murder mystery 2" }, -- lower-case place name, matched exactly; the hub prints the name it saw, adjust if MM2 shows another title
+    },
+    {
+        key = "blade", name = "Blade Ball",
+        placeIds = {}, -- UNSET: run print(game.PlaceId, game.GameId) in your place and paste the numbers here to skip the name lookup
+        gameIds = {},  -- UNSET
+        names = { "blade ball" },
+        nameContains = "blade ball", -- lower-case substring of the place name, so "[UPDATE] Blade Ball" etc. still match
+        -- Fingerprint for a place that is not named Blade Ball (your own game): Workspace.Balls exists. Any other game with a Workspace.Balls folder would also match;
+        -- getgenv().EggzyGame = "blade" forces it, any other key forces that game instead.
+        workspaceChildren = { "Balls" },
+        playerChildren = {},
+    },
+    {
+        key = "apl", name = "Anime Pixel Legends",
+        placeIds = {}, -- UNSET: only the GameId is known (from the pasted script); add the PlaceId here if you want to skip the id lookup
+        gameIds = { 10774764208 }, -- FROM the pasted Anime Pixel Legends script (it exits unless game.GameId is this)
+        names = {},
+        playerChildren = {},
+    },
+    {
+        key = "rivals", name = "Rivals",
+        placeIds = { 17625359962 }, -- FROM the game's Roblox page (the main RIVALS place, which is the lobby / matchmaking place). The in-match places have other PlaceIds that were not captured.
+        gameIds = { 6035872082 }, -- FROM the RIVALS pages on stats sites (rowatcher.com/games/6035872082, rotrends.com/game/6035872082); I read it as the universe id, which is what game.GameId returns. Not checked in game: print(game.GameId) to confirm. A GameId match covers every RIVALS place, lobby and matches.
+        names = { "rivals" }, -- exact lower-case place name; ASSUMPTION that the match places use this title, not checked
+        playerChildren = {},
+    },
+    {
+        key = "snipe", name = "Snipe For Animals",
+        placeIds = {}, -- UNSET: run print(game.PlaceId, game.GameId) in the game and paste the numbers here to skip the name lookup
+        gameIds = {},  -- UNSET
+        names = {},
+        nameContains = "snipe for animals", -- ASSUMPTION: the place name contains "snipe for animals" (taken from the script's own name "SnipeForAnimals", not checked in Roblox)
+        -- Fingerprint for a place with another name: every ReplicatedStorage path the pasted script waits for or reads exists (Shared.Herd, Shared.GunShop, Shared.AnimalIndex, Remotes.HerdShoot,
+        -- Remotes.HerdKill). getgenv().EggzyGame = "snipe" forces it. Listed before Throw Food so a place with both families of names would still pick this entry.
+        replicatedPaths = { "Shared/Herd", "Shared/GunShop", "Shared/AnimalIndex", "Remotes/HerdShoot", "Remotes/HerdKill" },
+        playerChildren = {},
+    },
+    {
+        key = "throwfood", name = "Throw Food For Animals",
+        placeIds = {}, -- UNSET: run print(game.PlaceId, game.GameId) in the game and paste the numbers here to skip the name lookup
+        gameIds = {},  -- UNSET
+        names = {},
+        nameContains = "throw food", -- ASSUMPTION: the place name contains "throw food" (taken from the script's name, not checked in Roblox)
+        -- Fingerprint for a place with another name: Workspace.Plots AND ReplicatedStorage.AnimalsData both exist (both are read by the pasted script). getgenv().EggzyGame = "throwfood" forces it.
+        workspaceChildren = { "Plots" },
+        replicatedChildren = { "AnimalsData" },
+        playerChildren = {},
+    },
+    {
+        -- Catch-all: no specific chess game was named, so this matches ANY place whose name contains "chess"
+        -- (checked only after every exact placeId/gameId/name match above misses). Good enough to switch the
+        -- hub into its own chess-only layout; not a guarantee the place is actually a playable chess game.
+        key = "chess", name = "Chess (any game with \"chess\" in its name)",
+        placeIds = {}, gameIds = {}, names = {},
+        nameContains = "chess", -- lower-case substring match against the place name
+        playerChildren = {},
+    },
+}
+
+local function listHas(list, value)
+    if type(list) ~= "table" then return false end
+    for _, v in ipairs(list) do
+        if v == value then return true end
+    end
+    return false
+end
+
+-- pure: returns the entry and how it matched ("GameId", "PlaceId" or "name"), or nil
+local function findGameEntry(games, placeId, gameId, placeName)
+    for _, g in ipairs(games) do
+        if listHas(g.gameIds, gameId) then return g, "GameId" end
+    end
+    for _, g in ipairs(games) do
+        if listHas(g.placeIds, placeId) then return g, "PlaceId" end
+    end
+    if type(placeName) == "string" then
+        local lname = placeName:lower():match("^%s*(.-)%s*$")
+        for _, g in ipairs(games) do
+            if listHas(g.names, lname) then return g, "name" end
+        end
+        -- lowest priority: a loose "the place name contains this word" match (used by the chess catch-all)
+        for _, g in ipairs(games) do
+            if type(g.nameContains) == "string" and g.nameContains ~= "" and lname:find(g.nameContains, 1, true) then
+                return g, "name contains"
+            end
+        end
+    end
+    return nil
+end
+
+Config.Game = "unknown"
+do
+    -- pure: true when parent has every named child (false for an empty or missing list)
+    local function hasAllChildren(parent, names)
+        if not parent or type(names) ~= "table" or #names == 0 then return false end
+        for _, n in ipairs(names) do
+            if not parent:FindFirstChild(n) then return false end
+        end
+        return true
+    end
+    -- pure: true when every "A/B/C" path resolves below root (false for an empty or missing list)
+    local function hasAllPaths(root, paths)
+        if not root or type(paths) ~= "table" or #paths == 0 then return false end
+        for _, path in ipairs(paths) do
+            local node = root
+            for part in string.gmatch(path, "[^/]+") do
+                node = node and node:FindFirstChild(part)
+            end
+            if not node then return false end
+        end
+        return true
+    end
+    local override
+    pcall(function() override = getgenv().EggzyGame end)
+    local placeId, gameId = game.PlaceId, game.GameId
+    if type(override) == "string" and override ~= "" then
+        Config.Game = override:lower()
+        print(string.format("[EggzyHub] game: %s (forced by getgenv().EggzyGame), PlaceId %s, GameId %s", Config.Game, tostring(placeId), tostring(gameId)))
+    else
+        local g, how = findGameEntry(Config.Games, placeId, gameId, nil)
+        local placeName
+        if not g then
+            -- not matched by id: ask Roblox for the place's name. Was 4s -- the whole GUI (nav
+            -- buttons, pages) is built AFTER this block finishes, so every second here is a second
+            -- of a blank window for the player. Cut to 1.5s: an unmatched game now lands on the
+            -- fully-featured Universal tabs instead of a degraded fallback, so there's much less
+            -- riding on this lookup actually succeeding before giving up.
+            local done = false
+            task.spawn(function()
+                local okN, info = pcall(function() return game:GetService("MarketplaceService"):GetProductInfo(placeId) end)
+                if okN and type(info) == "table" then placeName = info.Name end
+                done = true
+            end)
+            local t0 = os.clock()
+            while not done and os.clock() - t0 < 1.5 do task.wait(0.05) end
+            Config.PlaceName = placeName -- real Roblox place name, shown on the Home page's Game row
+            g, how = findGameEntry(Config.Games, placeId, gameId, placeName)
+        end
+        if not g then
+            -- not matched by id or name: look at what the local player holds. Was 3s, same reasoning
+            -- as above -- cut to 1s.
+            local t1 = os.clock()
+            repeat
+                for _, entry in ipairs(Config.Games) do
+                    local byWorld = hasAllChildren(Workspace, entry.workspaceChildren)
+                    if byWorld and entry.replicatedChildren then byWorld = hasAllChildren(ReplicatedStorage, entry.replicatedChildren) end
+                    if not byWorld and entry.replicatedPaths then byWorld = hasAllPaths(ReplicatedStorage, entry.replicatedPaths) end
+                    if hasAllChildren(LocalPlayer, entry.playerChildren) or byWorld then
+                        g, how = entry, "player fingerprint"
+                        break
+                    end
+                end
+                if not g then task.wait(0.1) end
+            until g or os.clock() - t1 > 6 -- startevent / statz can reach LocalPlayer several seconds after the join (the open world was missed with 1 s)
+        end
+        if g then
+            Config.Game = g.key
+            print(string.format("[EggzyHub] game: %s, matched by %s (PlaceId %s, GameId %s)", g.name, how, tostring(placeId), tostring(gameId)))
+            if how == "player fingerprint" then
+                print(string.format("[EggzyHub] this place is not in Config.Games[%s].placeIds, add PlaceId %s to skip the fingerprint wait", g.key, tostring(placeId)))
+            end
+        else
+            task.delay(3, function()
+                pcall(function()
+                    game:GetService("StarterGui"):SetCore("SendNotification", { Title = "Eggzy", Text = "game not recognized. PlaceId " .. tostring(placeId) .. ", GameId " .. tostring(gameId) .. ", name: " .. tostring(placeName), Duration = 15 })
+                end)
+            end)
+            print(string.format("[EggzyHub] game: unknown (PlaceId %s, GameId %s, place name %s): no entry in Config.Games, generic + Universal pages shown", tostring(placeId), tostring(gameId), tostring(placeName)))
+        end
+    end
+end
+
+do local g = getgenv and getgenv() if g and g.EggzyStopAt == "map" then warn("[EggzyStop] stopped before: map") do return end end end
 -- ===================== MAP & VILLAGE DETECTOR =====================
 -- Landmark-only. No Y bands.
 -- Priority: nearby missiongiver (strong) > nearby mapped boss (medium).
@@ -980,7 +1185,7 @@ local _mapLockScore = math.huge
 local SWITCH_MARGIN = 800
 local HARD_LOCK = 1200
 
-track(RunService.Heartbeat:Connect(function()
+if Config.Game == "shindo" then track(RunService.Heartbeat:Connect(function()
     local now = os.clock()
     if not _G._lastMapCheck or now - _G._lastMapCheck > 1.0 then
         _G._lastMapCheck = now
@@ -1009,7 +1214,7 @@ track(RunService.Heartbeat:Connect(function()
             CurrentVillage = name
         end
     end
-end))
+end)) end
 
 -- ===================== INPUT HELPERS =====================
 local heldKeys = {}
@@ -1295,6 +1500,7 @@ track(LocalPlayer.CharacterAdded:Connect(function(newChar)
     end)
 end))
 
+do local g = getgenv and getgenv() if g and g.EggzyStopAt == "scrollesp" then warn("[EggzyStop] stopped before: scrollesp") do return end end end
 -- ===================== SCROLL ESP =====================
 local BossScrollESP_Folder = Instance.new("Folder")
 BossScrollESP_Folder.Name = "BossScrollTestESP"
@@ -1392,7 +1598,7 @@ local function scanFolder(missionsFolder, category)
     end
 end
 
-task.spawn(function()
+if Config.Game == "shindo" then task.spawn(function()
     while Alive do
         if State.ESP.ScrollESP then
             for _, entry in ipairs(MissionFolders) do
@@ -1412,7 +1618,7 @@ task.spawn(function()
         end
         task.wait(2.0)
     end
-end)
+end) end
 
 -- ===================== AUTO QUEST & REMOTE FINDER =====================
 questFolder = function()
@@ -1576,7 +1782,7 @@ local function livingBossPart(boss, fromPos)
     return bestPart, bestD
 end
 
-task.spawn(function()
+if Config.Game == "shindo" then task.spawn(function()
     local tracked, aliveAt, deadSince = nil, 0, nil
     while Alive do
         local interval = Config.BossScan.ScanInterval
@@ -1607,7 +1813,7 @@ task.spawn(function()
         end)
         task.wait(interval)
     end
-end)
+end) end
 
 -- ===================== PLAYER / BOSS NPC ESP =====================
 local ESP_Folder = Instance.new("Folder")
@@ -1918,7 +2124,7 @@ track(UserInputService.WindowFocusReleased:Connect(function()
     forceReleaseInputs()
 end))
 
-task.spawn(function()
+if Config.Game == "shindo" then task.spawn(function()
     local armedFor, armedAt, nextPress = nil, 0, 0
     while Alive do
         local cfg = Config.BossScan
@@ -1992,7 +2198,7 @@ task.spawn(function()
         end
         task.wait(0.2)
     end
-end)
+end) end
 
 -- ===================== INPUT PANIC =====================
 local function panic()
@@ -2248,7 +2454,7 @@ end)
 -- ===================== BOSS DISTANCE CHECK MONITOR =====================
 -- A boss more than 500 studs above you makes the grind say "!cancel" in chat. It says it ONCE per such case: it stays quiet while the boss is still that far above you,
 -- and can say it again only after no boss is that far above you any more, or after Money Grind was off and on again.
-task.spawn(function()
+if Config.Game == "shindo" then task.spawn(function()
     local cancelSent = false
     while Alive do
         task.wait(1.0)
@@ -2279,7 +2485,7 @@ task.spawn(function()
             cancelSent = false
         end
     end
-end)
+end) end
 
 -- ===================== GRIND CYCLE LOGIC =====================
 local lastEngaged = os.clock()
@@ -2408,7 +2614,7 @@ local function returnToBoss(boss)
     return false
 end
 
-task.spawn(function()
+if Config.Game == "shindo" then task.spawn(function()
     while Alive do
         task.wait(2.0)
         if State.AutoQuest and not State.Grind then
@@ -2426,9 +2632,9 @@ task.spawn(function()
             end
         end
     end
-end)
+end) end
 
-task.spawn(function()
+if Config.Game == "shindo" then task.spawn(function()
     while Alive do
         task.wait(1.0)
         if State.Grind then
@@ -2519,7 +2725,7 @@ task.spawn(function()
             end
         end
     end
-end)
+end) end
 
 -- ===================== LOCK RECOVERY (Money Grind) =====================
 -- The lock cannot be cleared from the client (clearing combat.disable / weapon.on / the key, and turning fly and noclip off, did not free you),
@@ -2589,7 +2795,7 @@ do
 end
 
 -- ===================== INSTANT KILL =====================
-task.spawn(function()
+if Config.Game == "shindo" then task.spawn(function()
     local lastReport = 0
     local restoredCount = 0
     local zeroedAt = setmetatable({}, { __mode = "k" })
@@ -2649,7 +2855,7 @@ task.spawn(function()
             end
         end
     end
-end)
+end) end
 
 -- ===================== AUTO MENTOR =====================
 -- Flow: detect mentor -> FireServer(LocalPlayer) on that mentor's CLIENTTALK -> M1 once per
@@ -3502,12 +3708,12 @@ end
 -- or the game's own training label disagrees with the hub's training on DesyncChecks reads in a row. Talking re-takes the
 -- quest and the quest check then follows whatever the game says.
 local TRAINING_PHASES = { m1 = true, t2 = true, t3 = true }
-track(LocalPlayer.CharacterAdded:Connect(function()
+if Config.Game == "shindo" then track(LocalPlayer.CharacterAdded:Connect(function()
     if State.Mentor and TRAINING_PHASES[MentorInfo.loopPhase or ""] then
         MentorInfo.interrupt = "character respawned"
     end
-end))
-task.spawn(function()
+end)) end
+if Config.Game == "shindo" then task.spawn(function()
     local lastSig, lastChange = nil, os.clock()
     local mismatches, nextRead = 0, 0
     while Alive do
@@ -3540,9 +3746,9 @@ task.spawn(function()
             end
         end
     end
-end)
+end) end
 
-task.spawn(function()
+if Config.Game == "shindo" then task.spawn(function()
     local phase, presses, nextAt = T3.resume and "t5" or "talk", 0, 0
     local t2Fails, errStreak, pauseCheckAt = 0, 0, 0
     while Alive do
@@ -3771,7 +3977,7 @@ task.spawn(function()
         end
         task.wait(0.1)
     end
-end)
+end) end
 
 -- ===================== SCROLL STEALER =====================
 -- Runs only while Money Grind AND Scroll Stealer are on. When a scroll model exists that you do not own:
@@ -3866,7 +4072,7 @@ function SC.printNearbyScrolls(root)
     print("[EggzyESP] no dropped scroll found by the finder; scroll-like objects within 80 studs: " .. (#lines > 0 and ("\n  " .. table.concat(lines, "\n  ")) or "none"))
 end
 
-task.spawn(function()
+if Config.Game == "shindo" then task.spawn(function()
     local tracked = {} -- model -> { gui, label, part }
     local emptyScans, diagDone = 0, false
     local function dropEntry(e)
@@ -3975,7 +4181,7 @@ task.spawn(function()
         task.wait(0.5)
     end
     clearAll()
-end)
+end) end
 
 function SC.unbindAim()
     SC.aimPos = nil
@@ -4059,7 +4265,7 @@ function SC.trip(model)
     return ok
 end
 
-task.spawn(function()
+if Config.Game == "shindo" then task.spawn(function()
     while Alive do
         task.wait(Config.Scroll.Scan)
         if State.Scrolls and State.Grind and not State.ScrollTrip then
@@ -4083,8 +4289,9 @@ task.spawn(function()
             end
         end
     end
-end)
+end) end
 
+do local g = getgenv and getgenv() if g and g.EggzyStopAt == "chess" then warn("[EggzyStop] stopped before: chess") do return end end end
 -- ===================== CHESS ENGINE (pure, no game calls) =====================
 -- Board, FEN, fully legal move generation (castling/en-passant/promotion/check), negamax search.
 -- Verified standalone against known perft counts (see the project notes); nothing in this block
@@ -7598,6 +7805,7 @@ rnbqkb1r/ppp1pp1p/3p1np1/8/3PP3/2N5/PPP1BPPP/R1BQK1NR b KQkq=Bg7
     for key, san in text:gmatch("([^=\n]+)=([^\n]+)") do OpeningBook[key] = san end
 end
 
+do local g = getgenv and getgenv() if g and g.EggzyStopAt == "gui" then warn("[EggzyStop] stopped before: gui") do return end end end
 -- ===================== GUI SETUP =====================
 local gui = Instance.new("ScreenGui")
 gui.Name = "EggzyHub"
@@ -7952,192 +8160,6 @@ Config.Blade = {
     ClickWatchdogMs = 100,       -- a mouse-down older than this is force-released
 }
 
-Config.Games = {
-    {
-        key = "shindo", name = "Shindo Life",
-        placeIds = { 5664805984, 4616652839, 5431071837, 4601350214, 5943872934 }, -- first four seen in EggzyHub_log.txt; 5943872934 from your "game not recognized" screenshot (name "[RPG] Open World")
-        gameIds = { 1511883870 },  -- from the same screenshot (GameId); matches every place in that game, including the Rell Coin farm place, if it belongs to the same game (not verified)
-        names = { "[rpg] open world" },
-        nameContains = "shindo", -- ASSUMPTION: every Shindo Life place (menu, open world, maps) has "shindo" in its Roblox place name; not checked, the open world's real name was not captured
-        -- Fallback for Shindo places not listed above (maps other than the menu): LocalPlayer holds the remotes/folders seen in your captures (startevent in WrenchSpy, statz in the training logs).
-        playerChildren = { "startevent", "statz" },
-    },
-    {
-        key = "mm2", name = "Murder Mystery 2",
-        placeIds = {}, -- UNSET: run print(game.PlaceId, game.GameId) in MM2 and paste the numbers here; matched by place name until then
-        gameIds = {},  -- UNSET
-        names = { "murder mystery 2" }, -- lower-case place name, matched exactly; the hub prints the name it saw, adjust if MM2 shows another title
-    },
-    {
-        key = "blade", name = "Blade Ball",
-        placeIds = {}, -- UNSET: run print(game.PlaceId, game.GameId) in your place and paste the numbers here to skip the name lookup
-        gameIds = {},  -- UNSET
-        names = { "blade ball" },
-        nameContains = "blade ball", -- lower-case substring of the place name, so "[UPDATE] Blade Ball" etc. still match
-        -- Fingerprint for a place that is not named Blade Ball (your own game): Workspace.Balls exists. Any other game with a Workspace.Balls folder would also match;
-        -- getgenv().EggzyGame = "blade" forces it, any other key forces that game instead.
-        workspaceChildren = { "Balls" },
-        playerChildren = {},
-    },
-    {
-        key = "apl", name = "Anime Pixel Legends",
-        placeIds = {}, -- UNSET: only the GameId is known (from the pasted script); add the PlaceId here if you want to skip the id lookup
-        gameIds = { 10774764208 }, -- FROM the pasted Anime Pixel Legends script (it exits unless game.GameId is this)
-        names = {},
-        playerChildren = {},
-    },
-    {
-        key = "rivals", name = "Rivals",
-        placeIds = { 17625359962 }, -- FROM the game's Roblox page (the main RIVALS place, which is the lobby / matchmaking place). The in-match places have other PlaceIds that were not captured.
-        gameIds = { 6035872082 }, -- FROM the RIVALS pages on stats sites (rowatcher.com/games/6035872082, rotrends.com/game/6035872082); I read it as the universe id, which is what game.GameId returns. Not checked in game: print(game.GameId) to confirm. A GameId match covers every RIVALS place, lobby and matches.
-        names = { "rivals" }, -- exact lower-case place name; ASSUMPTION that the match places use this title, not checked
-        playerChildren = {},
-    },
-    {
-        key = "snipe", name = "Snipe For Animals",
-        placeIds = {}, -- UNSET: run print(game.PlaceId, game.GameId) in the game and paste the numbers here to skip the name lookup
-        gameIds = {},  -- UNSET
-        names = {},
-        nameContains = "snipe for animals", -- ASSUMPTION: the place name contains "snipe for animals" (taken from the script's own name "SnipeForAnimals", not checked in Roblox)
-        -- Fingerprint for a place with another name: every ReplicatedStorage path the pasted script waits for or reads exists (Shared.Herd, Shared.GunShop, Shared.AnimalIndex, Remotes.HerdShoot,
-        -- Remotes.HerdKill). getgenv().EggzyGame = "snipe" forces it. Listed before Throw Food so a place with both families of names would still pick this entry.
-        replicatedPaths = { "Shared/Herd", "Shared/GunShop", "Shared/AnimalIndex", "Remotes/HerdShoot", "Remotes/HerdKill" },
-        playerChildren = {},
-    },
-    {
-        key = "throwfood", name = "Throw Food For Animals",
-        placeIds = {}, -- UNSET: run print(game.PlaceId, game.GameId) in the game and paste the numbers here to skip the name lookup
-        gameIds = {},  -- UNSET
-        names = {},
-        nameContains = "throw food", -- ASSUMPTION: the place name contains "throw food" (taken from the script's name, not checked in Roblox)
-        -- Fingerprint for a place with another name: Workspace.Plots AND ReplicatedStorage.AnimalsData both exist (both are read by the pasted script). getgenv().EggzyGame = "throwfood" forces it.
-        workspaceChildren = { "Plots" },
-        replicatedChildren = { "AnimalsData" },
-        playerChildren = {},
-    },
-    {
-        -- Catch-all: no specific chess game was named, so this matches ANY place whose name contains "chess"
-        -- (checked only after every exact placeId/gameId/name match above misses). Good enough to switch the
-        -- hub into its own chess-only layout; not a guarantee the place is actually a playable chess game.
-        key = "chess", name = "Chess (any game with \"chess\" in its name)",
-        placeIds = {}, gameIds = {}, names = {},
-        nameContains = "chess", -- lower-case substring match against the place name
-        playerChildren = {},
-    },
-}
-
-local function listHas(list, value)
-    if type(list) ~= "table" then return false end
-    for _, v in ipairs(list) do
-        if v == value then return true end
-    end
-    return false
-end
-
--- pure: returns the entry and how it matched ("GameId", "PlaceId" or "name"), or nil
-local function findGameEntry(games, placeId, gameId, placeName)
-    for _, g in ipairs(games) do
-        if listHas(g.gameIds, gameId) then return g, "GameId" end
-    end
-    for _, g in ipairs(games) do
-        if listHas(g.placeIds, placeId) then return g, "PlaceId" end
-    end
-    if type(placeName) == "string" then
-        local lname = placeName:lower():match("^%s*(.-)%s*$")
-        for _, g in ipairs(games) do
-            if listHas(g.names, lname) then return g, "name" end
-        end
-        -- lowest priority: a loose "the place name contains this word" match (used by the chess catch-all)
-        for _, g in ipairs(games) do
-            if type(g.nameContains) == "string" and g.nameContains ~= "" and lname:find(g.nameContains, 1, true) then
-                return g, "name contains"
-            end
-        end
-    end
-    return nil
-end
-
-Config.Game = "unknown"
-do
-    -- pure: true when parent has every named child (false for an empty or missing list)
-    local function hasAllChildren(parent, names)
-        if not parent or type(names) ~= "table" or #names == 0 then return false end
-        for _, n in ipairs(names) do
-            if not parent:FindFirstChild(n) then return false end
-        end
-        return true
-    end
-    -- pure: true when every "A/B/C" path resolves below root (false for an empty or missing list)
-    local function hasAllPaths(root, paths)
-        if not root or type(paths) ~= "table" or #paths == 0 then return false end
-        for _, path in ipairs(paths) do
-            local node = root
-            for part in string.gmatch(path, "[^/]+") do
-                node = node and node:FindFirstChild(part)
-            end
-            if not node then return false end
-        end
-        return true
-    end
-    local override
-    pcall(function() override = getgenv().EggzyGame end)
-    local placeId, gameId = game.PlaceId, game.GameId
-    if type(override) == "string" and override ~= "" then
-        Config.Game = override:lower()
-        print(string.format("[EggzyHub] game: %s (forced by getgenv().EggzyGame), PlaceId %s, GameId %s", Config.Game, tostring(placeId), tostring(gameId)))
-    else
-        local g, how = findGameEntry(Config.Games, placeId, gameId, nil)
-        local placeName
-        if not g then
-            -- not matched by id: ask Roblox for the place's name. Was 4s -- the whole GUI (nav
-            -- buttons, pages) is built AFTER this block finishes, so every second here is a second
-            -- of a blank window for the player. Cut to 1.5s: an unmatched game now lands on the
-            -- fully-featured Universal tabs instead of a degraded fallback, so there's much less
-            -- riding on this lookup actually succeeding before giving up.
-            local done = false
-            task.spawn(function()
-                local okN, info = pcall(function() return game:GetService("MarketplaceService"):GetProductInfo(placeId) end)
-                if okN and type(info) == "table" then placeName = info.Name end
-                done = true
-            end)
-            local t0 = os.clock()
-            while not done and os.clock() - t0 < 1.5 do task.wait(0.05) end
-            Config.PlaceName = placeName -- real Roblox place name, shown on the Home page's Game row
-            g, how = findGameEntry(Config.Games, placeId, gameId, placeName)
-        end
-        if not g then
-            -- not matched by id or name: look at what the local player holds. Was 3s, same reasoning
-            -- as above -- cut to 1s.
-            local t1 = os.clock()
-            repeat
-                for _, entry in ipairs(Config.Games) do
-                    local byWorld = hasAllChildren(Workspace, entry.workspaceChildren)
-                    if byWorld and entry.replicatedChildren then byWorld = hasAllChildren(ReplicatedStorage, entry.replicatedChildren) end
-                    if not byWorld and entry.replicatedPaths then byWorld = hasAllPaths(ReplicatedStorage, entry.replicatedPaths) end
-                    if hasAllChildren(LocalPlayer, entry.playerChildren) or byWorld then
-                        g, how = entry, "player fingerprint"
-                        break
-                    end
-                end
-                if not g then task.wait(0.1) end
-            until g or os.clock() - t1 > 6 -- startevent / statz can reach LocalPlayer several seconds after the join (the open world was missed with 1 s)
-        end
-        if g then
-            Config.Game = g.key
-            print(string.format("[EggzyHub] game: %s, matched by %s (PlaceId %s, GameId %s)", g.name, how, tostring(placeId), tostring(gameId)))
-            if how == "player fingerprint" then
-                print(string.format("[EggzyHub] this place is not in Config.Games[%s].placeIds, add PlaceId %s to skip the fingerprint wait", g.key, tostring(placeId)))
-            end
-        else
-            task.delay(3, function()
-                pcall(function()
-                    game:GetService("StarterGui"):SetCore("SendNotification", { Title = "Eggzy", Text = "game not recognized. PlaceId " .. tostring(placeId) .. ", GameId " .. tostring(gameId) .. ", name: " .. tostring(placeName), Duration = 15 })
-                end)
-            end)
-            print(string.format("[EggzyHub] game: unknown (PlaceId %s, GameId %s, place name %s): no entry in Config.Games, generic + Universal pages shown", tostring(placeId), tostring(gameId), tostring(placeName)))
-        end
-    end
-end
 main.Visible = true
 if Config.Game == "throwfood" or Config.Game == "snipe" then gui.Enabled = false end -- Throw Food / Snipe For Animals: only the script's own window is shown (gui is re-enabled if that script fails to load)
 do -- first run: no saved language yet, so the hub window stays hidden until the picker (built by the language module at the end of the script) has been answered
@@ -10138,6 +10160,7 @@ end
 createNavButton("Auto", 6, "↻")
 local autoPage = createPage("Auto")
 
+do local g = getgenv and getgenv() if g and g.EggzyStopAt == "fullbright" then warn("[EggzyStop] stopped before: fullbright") do return end end end
 -- ===================== FULLBRIGHT =====================
 -- Fullbright: the originals (Lighting values, effect Enabled flags) are saved once when it turns on and put back when it turns off or on unload.
 -- Same recipe as the fullbright script you sent (it did not flicker): Ambient white, Brightness 1, FogEnd huge, the Bloom / Blur /
@@ -10501,6 +10524,7 @@ function T3.inMap(boss)
     return cur ~= nil and (cur:IsA("RemoteEvent") or cur:IsA("BaseRemoteEvent"))
 end
 
+do local g = getgenv and getgenv() if g and g.EggzyStopAt == "collector" then warn("[EggzyStop] stopped before: collector") do return end end end
 -- ===================== BOSS COLLECTOR =====================
 -- Toggle on the Auto page. For every boss giver in the map it is standing in (Workspace.<folder>.missions.<boss>.missiongiver.CLIENTTALK):
 -- skip it if you already own its drops, otherwise talk to the giver, go ABOVE the boss (FightHeight, camera straight down), leave Instant Kill on and
@@ -13855,6 +13879,7 @@ local chessPage = createPage("Chess")
     end)
 end)()
 
+do local g = getgenv and getgenv() if g and g.EggzyStopAt == "settings" then warn("[EggzyStop] stopped before: settings") do return end end end
 -- ===================== BLADE BALL (auto parry) =====================
 -- ===================== SETTINGS PAGE (every game) =====================
 -- The Settings tab of the Throw Food For Animals script, for every game's hub: Appearance (Transparency, Show User/FPS/Ping), Keybinds (Toggle UI, default RightShift),
@@ -14692,6 +14717,7 @@ end)()
     end
 end)()
 
+do local g = getgenv and getgenv() if g and g.EggzyStopAt == "eggzyui" then warn("[EggzyStop] stopped before: eggzyui") do return end end end
 -- ===================== EGGZY UI (shared window layer for the embedded game scripts) =====================
 -- Implements only the WindUI calls this script makes (CreateWindow, Tab, Section, HStack/VStack, Toggle, Dropdown, Slider, Input, Button, Paragraph, Divider,
 -- Keybind, Tag, EditOpenButton, SetToggleKey, User, ConfigManager, Notify, AddTheme, SetTheme) in the Eggzy hub's look: same colours, fonts, cards, ON/OFF pills,
@@ -31278,6 +31304,7 @@ end)()
     end
 end)()
 
+do local g = getgenv and getgenv() if g and g.EggzyStopAt == "apl" then warn("[EggzyStop] stopped before: apl") do return end end end
 -- ===================== ANIME PIXEL LEGENDS =====================
 -- Game page built into the hub. Everything that reads the game (Remotes, Shared/Client modules, "Data" and "Battle" events) is UNVERIFIED on the current build.
 -- Matched by GameId 10774764208 (Config.Games entry "apl"). Saved settings: EggzyAnimePixelLegends.json in the executor workspace.
@@ -32634,6 +32661,7 @@ end)()
     end)
 end)()
 
+do local g = getgenv and getgenv() if g and g.EggzyStopAt == "tools" then warn("[EggzyStop] stopped before: tools") do return end end end
 -- ===================== UNIVERSAL TOOLS (Main / Vision / Aimbot pages) =====================
 -- Client-only tools written for the hub: movement and exploits, ESP and camera, and an aimbot with a trigger bot. No network calls, no remotes.
 -- Shows only in games with no dedicated hub page (Config.Game == "unknown"), next to the Universal tabs. Saved settings: EggzyUniversalTools.json in the executor workspace.
@@ -32714,7 +32742,7 @@ end)()
             end,
         })
         task.delay(3, function()
-            pcall(function() StarterGui:SetCore("SendNotification", { Title = "Eggzy", Text = "Rivals lobby: the tools are paused here and work in matches.", Duration = 6 }) end)
+            pcall(function() StarterGui:SetCore("SendNotification", { Title = "Eggzy", Text = "Rivals lobby: you can switch tools on here, they are remembered and start working in matches.", Duration = 6 }) end)
         end)
     end
     local function notify(title, text)
@@ -32815,7 +32843,13 @@ end)()
         local function nx() n = n + 1 return n end
         local C = { body = body }
         function C.toggle(label, key, desc, cb)
-            createToggle(body, label, nx(), function() return S[key] end, function(v) S[key] = v save() if cb then cb(v) end end, nil, desc)
+            -- the row shows and stores the raw setting (SRAW); in the Rivals lobby S reads OFF for every feature, so the switch can be turned on and is remembered, but nothing runs
+            -- and the switch's own callback is not called until the setting is live in a match
+            createToggle(body, label, nx(), function() return SRAW[key] end, function(v)
+                SRAW[key] = v
+                save()
+                if cb and not (Config.Game == "rivals" and game.PlaceId == 17625359962) then cb(v) end
+            end, nil, desc)
         end
         function C.number(label, key, mn, mx, step, cb)
             local row = rowFrame(body, nx(), 36)
@@ -33379,9 +33413,34 @@ end)()
         if S.Headless then setHeadless(true) end
         if S.LocalInvisible then setInvisible(true) end
     end
+    -- Profiler: run  getgenv().EggzyProfile = true  in the executor. Every 5 s the average and worst milliseconds per frame of each part are printed (and copied to the clipboard).
+    -- Off by default: the cost when off is one boolean check per part.
+    local prof = { on = false, sum = {}, max = {}, n = 0, at = os.clock(), check = 0 }
+    local function profAdd(name, ms)
+        prof.sum[name] = (prof.sum[name] or 0) + ms
+        if ms > (prof.max[name] or 0) then prof.max[name] = ms end
+    end
+    local function profFrame(now)
+        prof.n = prof.n + 1
+        if now - prof.at < 5 then return end
+        local names = {}
+        for k in pairs(prof.sum) do names[#names + 1] = k end
+        table.sort(names)
+        local lines = { string.format("[EggzyProf] %d frames in %.1f s, players %d", prof.n, now - prof.at, #Players:GetPlayers()) }
+        for _, k in ipairs(names) do
+            lines[#lines + 1] = string.format("  %-10s avg %.3f ms   worst %.2f ms", k, prof.sum[k] / prof.n, prof.max[k])
+        end
+        local text = table.concat(lines, "\n")
+        print(text)
+        pcall(function() if setclipboard then setclipboard(text) end end)
+        prof.sum, prof.max, prof.n, prof.at = {}, {}, 0, now
+    end
+    F.profAdd = profAdd
     track(RunService.Heartbeat:Connect(function(dt)
         if not Alive then return end
+        local tH = prof.on and os.clock()
         pcall(stepFast, dt)
+        if tH then profAdd("heartbeat", (os.clock() - tH) * 1000) end
     end))
     track(RunService.Stepped:Connect(function()
         if not Alive then return end
@@ -33687,11 +33746,11 @@ end)()
     local function partFor(ch)
         return ch:FindFirstChild(S.TargetPart) or ch:FindFirstChild("Head") or ch:FindFirstChild("HumanoidRootPart")
     end
+    local rayParams = RaycastParams.new() -- one object for every visibility check (a new one per player per frame was constant garbage)
+    rayParams.FilterType = Enum.RaycastFilterType.Exclude
     local function visibleTo(c3, part)
-        local params = RaycastParams.new()
-        params.FilterType = Enum.RaycastFilterType.Exclude
-        params.FilterDescendantsInstances = { LP.Character, part.Parent }
-        return Workspace:Raycast(c3.CFrame.Position, part.Position - c3.CFrame.Position, params) == nil
+        rayParams.FilterDescendantsInstances = { LP.Character, part.Parent }
+        return Workspace:Raycast(c3.CFrame.Position, part.Position - c3.CFrame.Position, rayParams) == nil
     end
     -- parts tried in order; with Wall Check on, the first one with a clear line wins (so a hidden head falls back to the torso)
     local function candidates(ch)
@@ -33924,6 +33983,14 @@ end)()
         end
         local c3 = cam()
         if not c3 then return end
+        local nowP = os.clock()
+        if nowP - prof.check > 1 then
+            prof.check = nowP
+            local okG, g = pcall(getgenv)
+            prof.on = okG and type(g) == "table" and g.EggzyProfile == true
+        end
+        local P = prof.on
+        local tL = P and os.clock()
         local vp = c3.ViewportSize
         local center = Vector2.new(vp.X / 2, vp.Y / 2)
         F.espAcc = F.espAcc + dt
@@ -33932,15 +33999,19 @@ end)()
             F.espAcc = 0
             if S.ESP or S.Chams then
                 F.espWasOn = true
+                local tE = P and os.clock()
                 for _, p in ipairs(Players:GetPlayers()) do
                     if p ~= LP then pcall(drawPlayer, p, c3, vp, center) end
                 end
+                if P then profAdd("esp", (os.clock() - tE) * 1000) end
             elseif F.espWasOn then -- everything just got switched off: hide once, then do nothing per frame
                 F.espWasOn = false
                 for _, rec in pairs(esp) do hideRec(rec) end
             end
         end
+        local tO = P and os.clock()
         pcall(overlays, vp, center, dt)
+        if P then profAdd("overlays", (os.clock() - tO) * 1000) end
         if S.AntiShake then local h = hum() if h then h.CameraOffset = Vector3.new(0, 0, 0) end end
         if S.Zoom then
             if F.origFov == nil then F.origFov = c3.FieldOfView end
@@ -33952,15 +34023,20 @@ end)()
             c3.FieldOfView = F.origFov
             F.origFov = nil
         end
+        local tA = P and os.clock()
         local okA, eA = pcall(aimStep, c3, dt)
+        if P then profAdd("aim+trig", (os.clock() - tA) * 1000) end
         if not okA and eA ~= F.lastAimErr then F.lastAimErr = eA warn("[EggzyHub] aimbot error: " .. tostring(eA)) end
         F.diagAcc = (F.diagAcc or 0) + dt
         if F.diagAcc > (S.Aimbot and 0.4 or 1.5) and F.aimInfo then
             F.diagAcc = 0
+            local tD = P and os.clock()
             local okD, txt = pcall(aimDiag, c3)
+            if P then profAdd("aimdiag", (os.clock() - tD) * 1000) end
             F.aimInfo.Text = okD and txt or ("diag error: " .. tostring(txt))
         end
         if S.Stretch then c3.CFrame = c3.CFrame * CFrame.new(0, 0, 0, 1, 0, 0, 0, S.StretchAmt, 0, 0, 0, 1) end
+        if P then profAdd("lateStep", (os.clock() - tL) * 1000) profFrame(os.clock()) end
     end
     pcall(function() RunService:UnbindFromRenderStep("EggzyToolsLate") end)
     RunService:BindToRenderStep("EggzyToolsLate", Enum.RenderPriority.Last.Value, function(dt) pcall(lateStep, dt) end)
@@ -34907,9 +34983,18 @@ end)()
         -- lobby into teams: 2 to 4 groups of (almost) equal size, with at least one other player in your own group. Fields named like team/squad/party/side/group win ties.
         -- Nothing here is Rivals-specific, because Rivals' real team field was not captured; "Team source" in the ESP card shows what was picked.
         local mode, modeAt, modeGoodAt = nil, -1, -100
+        local lastCount, fullAt = -1, -100
         local function refresh(now)
             modeAt = now
             local all = Players:GetPlayers()
+            -- a field that is already working is only re-checked cheaply (it still answers for every player, same player count): the full scan below builds a closure and an
+            -- attribute table per player, which is what made the game hitch every few tenths of a second
+            if mode and #all == lastCount and now - fullAt < 4 then
+                local still = true
+                for _, o in ipairs(all) do if mode.get(o) == nil then still = false break end end
+                if still then modeGoodAt = now return end
+            end
+            lastCount, fullAt = #all, now
             local cands, seen = {}, {}
             local function add(name, get, prio) cands[#cands + 1] = { name = name, get = get, prio = prio } end
             add("Team service", function(q) return q.Team and q.Team.Name or nil end, 200)
@@ -34981,7 +35066,7 @@ end)()
                 end
             end
             local now = os.clock()
-            if now - modeAt > 0.4 then refresh(now) end
+            if now - modeAt > (mode and 1 or 1.5) then refresh(now) end
             local v = false
             if mode then
                 local a, b = mode.get(p), mode.get(LP)
@@ -35287,6 +35372,7 @@ end)()
     print("[EggzyHub] Universal tools ready (Main, Vision, Aimbot)")
 end)()
 
+do local g = getgenv and getgenv() if g and g.EggzyStopAt == "universal" then warn("[EggzyStop] stopped before: universal") do return end end end
 -- ===================== UNIVERSAL (any game with no dedicated page) =====================
 -- For a game that isn't Shindo Life, MM2, or a detected chess game: six top-level tabs instead of
 -- one nested page, and self-contained -- Movement/Visual carry their own Fly/Noclip/Speed/Infinite
@@ -36368,6 +36454,7 @@ do
     end))
 end
 
+do local g = getgenv and getgenv() if g and g.EggzyStopAt == "cursor" then warn("[EggzyStop] stopped before: cursor") do return end end end
 -- ===================== CUSTOM CURSOR =====================
 -- A dot drawn at the mouse position next to your normal arrow, in Shindo Life only (menu and maps), always on there, no toggle. It is drawn here (a round Frame), it is NOT the game's own dot:
 -- size and colors are guesses in Config.Cursor. The normal arrow is forced visible every frame (the game hid it in maps), after the game's own scripts ran;
@@ -36396,7 +36483,8 @@ function T3.cursorStop()
     end
 end
 
-if not (getgenv and (getgenv().EggzySafe or getgenv().EggzyNoCursor)) then
+-- Tweak 466: the dot and arrow override only act in Shindo Life; in other games (Rivals cost about 25 FPS) nothing is created or bound
+if Config.Game == "shindo" and not (getgenv and (getgenv().EggzySafe or getgenv().EggzyNoCursor)) then
     local C = Config.Cursor
     local cg = Instance.new("ScreenGui")
     cg.Name = "EggzyCursor"
@@ -36454,6 +36542,7 @@ if not (getgenv and (getgenv().EggzySafe or getgenv().EggzyNoCursor)) then
     track(RunService.Heartbeat:Connect(apply))
 end
 
+do local g = getgenv and getgenv() if g and g.EggzyStopAt == "spinner" then warn("[EggzyStop] stopped before: spinner") do return end end end
 -- ===================== SPINNER =====================
 -- Auto Element Spinner and Auto Bloodline Spinner: pick the slots to spin, type the names you want, and all picked slots are spun together, round after round, until one of them holds a wanted name (or, with "every picked slot" on, until all of them do).
 -- Spin call, captured with WrenchSpy.lua on your session: LocalPlayer.startevent:FireServer("spin", "kg1".."kg4") for bloodlines and
@@ -37764,7 +37853,7 @@ T3.spinResume("bloodline")
 
 -- Spin count at your first normal join (a different server than the saved one, and no reset pending) is kept as the baseline; after a reset the reloaded hub
 -- compares your spins with it and says whether the reset really gave them back.
-task.spawn(function()
+if Config.Game == "shindo" then task.spawn(function()
     local t0 = os.clock()
     while Alive and T3.spinCount() == nil and os.clock() - t0 < Config.Spinner.ResumeWait do task.wait(1) end
     if not Alive or T3.spinCount() == nil then return end
@@ -37787,7 +37876,7 @@ task.spawn(function()
         meta.joinjob = tostring(game.JobId)
     end
     T3.spinSave()
-end)
+end) end
 
 setPage(hideNonChessPages and "Chess" or "Home")
 
@@ -38006,6 +38095,7 @@ end
 closeBtn.MouseButton1Click:Connect(T3.unloadHub)
 pcall(function() getgenv().EggzyHubUnload = T3.unloadHub; getgenv().EggzyHubJobId = game.JobId end)
 
+do local g = getgenv and getgenv() if g and g.EggzyStopAt == "rell" then warn("[EggzyStop] stopped before: rell") do return end end end
 -- ===================== RELL COINS FARM =====================
 -- Toggle on the Misc page, under Teleport to Player. One round = go into a private open-world server, join a village, become kage, then wait until your Rell Coins amount goes up; when it does,
 -- it creates a new private server and does the round again. The hub reloads itself after each hop (same queue_on_teleport loader the Boss Collector uses) and the farm continues.
@@ -38621,6 +38711,7 @@ do
     end)
 end
 
+do local g = getgenv and getgenv() if g and g.EggzyStopAt == "language" then warn("[EggzyStop] stopped before: language") do return end end end
 -- ===================== LANGUAGE (first-run picker + whole-script translation) =====================
 -- First run (no EggzyHub_Language.txt in the workspace): a window lists the languages; the choice is saved and every text of the hub (and of the embedded
 -- Throw Food / Snipe windows) is translated into it. Settings > Appearance > Language reopens the picker. English = no translation.
@@ -39091,7 +39182,7 @@ end
     end)
 end)()
 
-pcall(T3.collectorResume)
-pcall(T3.rellResume)
-pcall(T3.autoBuyResume)
+if Config.Game == "shindo" then pcall(T3.collectorResume) end
+if Config.Game == "shindo" then pcall(T3.rellResume) end
+if Config.Game == "shindo" then pcall(T3.autoBuyResume) end
 print("[EggzyHub] Loaded successfully.")
