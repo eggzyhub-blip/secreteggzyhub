@@ -200,7 +200,7 @@ local Config = {
     BuildNote = "v1.7.350-anticheat-evasion",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 498 },
+    Version = { Tweaks = 499 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -9079,7 +9079,16 @@ do
                                 local dist = to.Magnitude
                                 -- speed-limited move, NOT an instant jump: the game kicked with "Invalid position" (Error 267) on instant teleports even at the coin's own height.
                                 -- 25 studs/s is the value from your earlier screenshot (not verified safe); raise Farm Speed until it kicks, then back off.
-                                if dist > 0.25 then root.CFrame = root.CFrame + to.Unit * math.min(dist, Config.MM2.Coins.Speed * dt) end
+                                if dist > 0.25 then
+                                    -- one straight line to the coin (the shortest path); the character turns to face the way it moves instead of sliding sideways
+                                    local newPos = root.Position + to.Unit * math.min(dist, Config.MM2.Coins.Speed * dt)
+                                    local flat = Vector3.new(to.X, 0, to.Z)
+                                    if flat.Magnitude > 0.5 then
+                                        root.CFrame = CFrame.lookAt(newPos, newPos + flat)
+                                    else
+                                        root.CFrame = CFrame.new(newPos) * root.CFrame.Rotation
+                                    end
+                                end
                             end
                             root.AssemblyLinearVelocity = Vector3.zero
                             root.AssemblyAngularVelocity = Vector3.zero
