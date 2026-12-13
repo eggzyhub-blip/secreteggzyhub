@@ -200,7 +200,7 @@ local Config = {
     BuildNote = "v1.7.350-anticheat-evasion",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 500 },
+    Version = { Tweaks = 502 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -8259,7 +8259,7 @@ Config.MM2.Throw    = { Cooldown = 0.6 }                           -- UNCALIBRAT
 Config.MM2.Fling    = { Seconds = 5.0, Spin = 1e5 }                -- Seconds = how long one fling lasts (5 s, as asked). Spin is UNCALIBRATED and untested: spin of your root part while it sits inside the target
 Config.MM2.AntiFling = { MaxSpin = 60, MaxSpeed = 300 }            -- UNCALIBRATED: a spin or speed above this on your root part is cancelled
 Config.MM2.TeleportBehind = 3                                      -- studs behind the target
-Config.MM2.Coins    = { Match = nil, Speed = 38, EmptySeconds = 3, Depth = 0, Delay = 0.1 } -- Speed 38, Depth 0, Delay 0.1 are fixed values (no sliders): the ones you set -- Match = function(inst) -> true for a collectable part: UNSET (no capture). Speed 25 is the value on your screenshot
+Config.MM2.Coins    = { Match = nil, Speed = 35, EmptySeconds = 3, Depth = 0, Delay = 0.1 } -- Speed 35, Depth 0, Delay 0.1 are fixed values (no sliders): the ones you set -- Match = function(inst) -> true for a collectable part: UNSET (no capture). Speed 25 is the value on your screenshot
 Config.MM2.Bag      = { IsFull = nil }                             -- IsFull = function() -> boolean: UNSET (no capture)
 Config.MM2.ObjEsp   = { MaxLabels = 25, MaxHighlights = 6 }
 Config.MM2.Match = {
@@ -9659,6 +9659,7 @@ local NavIconData = {
     -- Tweaks 479: original knife (Combat) and coin with a dollar sign (Farm) pictograms, drawn to match the set.
     Combat = "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAAKpUlEQVR4Xu1da8htVRUdV6+mFppSoqmUpuYrLC4qIkZmISYSVJIPVAT9oQSlRnQzFP8Y4SsRKipLTVNE/GGUSpr4I1QSn/hILR83r8/U6mpe9TplnDtHTld7n732Po+9v+9bAw7n+87ee+29x5xrrLnmXPucZWaGgv6wQX+nLiCKAXpGMUDPKAboGcUAPaMYoGcUA/SMYoCesbzn8y8GLAOwod/IO8DolY1lZSY8EaggKeE0SHZ6ofSA7iB3bwPYAsDxAD4A4EoAq4F8I5Qe0A0i/xMArgfwaW/mGQAHAnjSjdAoR2UQbgfpPT3/UAB3OvlvAXgDwHYAvuUSlMVt1k4FI3CgpbavA/A9AL8HsLX/vxHwPznftA1fRYLyEPX+FwCOCIMvnZiG4WstgP0B3OeJzkYJKoPweETJ+awPsrv74Msewe0EewW5/LmTz238rBGlB9QjevZxAH4KYDMnPzquQs7XAXwqREGN3k+UMaAa9GASSA+/AMBlTr48PYKfcb9fAqMoqGpuUIvSA/4f0vsdnPiDXE5IrCRHkPa/CWDntt5fesD7EfX+iwBuB0bkM+SMeh/BXkLD/LqL9xOlB6xHHDRPBXCeE0t5iXIUe4Ak6lUAnwRG79yepf1CiYLWRy/08g8B+BmAYzykJJEyjJJtEZQfej+N9UpixGws5R4QJWcvAFcA2DuRHBqGBnoUwMbAKPUg3efxHHQZ+XAWrM9bYalGQRpQSfCRAP4cyJcqKOK5BsCZAD4aIqMYITH8VMjaHkxHL7HXhn6/7P0/tPfwtv+pd4Lbyc89vm2d2ej1jpk9Y2ZbmdkGZqO2OvHY6aCuJxvAccv9GrYxsxsD4SSUeMvfXzWzI33fU5NtMtCXfLsM2un+Oh00ACLbXgM9VER9zsyeTEilAUT+3Wa2h9/j9mb2r+D1Iv+6aZA/KoYtQDLbXjMlQsecEogW4ZIU4jIz2yzsf0XSS7jva2a2s8tObLvtdS0JA0hyNjWzS5xMejuJJOTR/J9SQ1Kk6ZSYuI8M9hPfT213Il5GXsxhqOJ7hom/AbBPTYi5ykuKt4acPuP+Bzy9wPBSdV7G+2znKQ93Wk26qrAYw1DeE18MMb/mKQWRT6NoNsu/b/b8fSSfx50NYBcPO9kWQ1K+nw7giS4z3lossjEgRiRnV4SYBOXmDTM71+WGHPA4HfuFRHokU3+apvQsRgmS5HDCdAmAwyuymMrd/xvA9gDWhFwPPXwTAPcD2NFntsrtsFd8BsAjbdPNTVgMEkSSRD7LgcxikvyqLKb0fHMAWwUpkcxcBGCnRHo4HvBzks/zTKz7788odZzBDeS4GAaeZGZrk/g+IkY/x4WIR9JzWM2Ei/OCjV2iOs946/hayFGQvJ5Jsh8DODlEJmnPVqKMnx8F4OpEeujlD7n3q5fQ09mL9mtb522DhZqOFvnMwzPEpPRIcnLI5zISruVROxd7Tl/5f2VBVzr52m/6GIiU5F5HTCkcbmYvjJEcIsqOcjsbJdHMUTXSwwSczjd16RHvuTc+hP1iiPn9mhCzTvNT8tXWnmb2n5DrkcFeMbPdp5VuGOfkQyA25xo07d/SzK51lpUalqdHxG0p+fLqTczsgZqY/6vTSrY1KUzjDk0NzHg7yRL5+5jZw4lcKI2cki9Uka/2fpu0pVzPhX5PkqqZ3uNMG68xDkNHksDXuGxiLHQwbHw9IUwJNeKlRO+ZsTy0YuYqUs+q0f1H/LooUTPT/cjLvA1QRXjVZ/JSvl8U3DvNYq4xsz+a2T9DZpPkf77Ci0X+tyt6EdulgVeE+cFcuJnLSfym5FE7mI1I+K6Z7VahtSL/42Z2W9DotGr1mJmdY2ZPu/dzex35avMbSXuxEPP1eel+Hz1AUce+ZvZi8Gh63Vf8gjTb5AUeYmarKzxVOv07s1H4uMr3ScmPuXr9zV7B42MB5k0//oxZJNpyxsesnXIaathHen6H3zCzkbr56LVs5zvu0UQsmKgHnO8SI0OqSiXZqSJ/Lw8347xA57+0L/J53ibiprFd0vPhpL5KSNPZE+jRCjGrqlYk7ERfiUCjyUDRgFXkswD/9yTcVE+6ah6Trb7nATSAYm/F3SKASEPJGN3o78fN7AC/ERbVBfaQqgFXkkfyH6wh/4Yw4M4l4qkyxDQ8PKcNEcLQMBbDBRqBZMY1OdLqa8zsIyGqoZz9yMzuNbNjKuRDvYADvOYNalfnpiN80MPgiQvrk0j0RAe3PLFu9GCPVqIEVUGk/SohPz1vJFChJpeVPFsT6/+tJvpqez9T2X8qjbQwRIxIpONRclJo29VBLki4SI+r3EQ+Jer5GtmhHG3bR7hZx1Eb8qa1r4iidmt2W5VSEOKAyWuIBkj/P9nM/ltD/l/NRmMCj5loNVsLh2vct3GHaZ4stCUj7O9yFGPzKihkZNQSSY9RT1znqZ4j43G+sGuf4WYdj30XZPgYkK4hffwnQgUUrmQmWNUiWLViAZ0P0B0SivBalsK2WWQ/DMA/vArGYstwMCMPH9euvJ+ZSoWhkiAOvOPkSD2BYwJXu51gZi8ngy2P1343m9nmQ5OdyPm8a8LRk68K6+21/EPlRNVlq6Dnsh73lWtE1aNElwI4yUuVrZ5cnCfmuSxlHPlaeXYDgJcbVp6JTD6VSGPQWCyqU1r0oMRpAE4IkjTdpSTTxJwkKJWdOOimhRBGRwpRx8mRBlpN4ghmRg8KktPbDDeX1+wdcxus2C+HfCbYeKz2JYnMhjZFRxGXm9l2Q4x0+swFtSGfsTljfB3zhySeT6GEHb1eKYlBxfg5Tpu1U05DE3q+yNcEiXXZNFWRypFSFcf6uVlkH7zkpDx1JbfpuC6eL/IpR4QIjsSnf1OiGIYyv7TgvJ/X3ERkl+3TIF8DcyS8LotKcNBWZa3X7GZbtWh9QMMJpk2+Ih3WclkPqErgxbSD0g0LxghNhLbZPivytbaH1xJD1JhF1cx35VKNgmZNPtuPWVQuR6EBKEuUKdaYidOXogHmQb56os7Fx4jSqIgPV/O5XkZCS0aC5km+jKAU9JfN7C4vvnD90H4hVd1GOnvdd5KT90G+rjd6OBfs6vMlMw/ok3yRHataC0p2YiTZpQcMgfx43QvO6ycxwNDI7+JAgzqmzcUU8mfwRGmuAaS3KiNW5fOVUk4Ta8rtxPSCJlHpAxS517No9su5EUUcXJepDGW6VLyQ37F3NBlAnp+uq4+p4gtCJpLGSrOaxfPHGKfJAPL+Wz09LDKVKr44VLLiI6RFdjJ7RFNRXmt1ng1PlhP6/pwVAD4WHnpmcf18YFQU18POVU+pq0Bf0GApPVixixe8Y6FEAynXW2rJH+WIKLKT2QNy1gXJ2/n1LjcB2CN4t7z8L/5zHt8snt8OOQYg9BW+2wC4JTGCFkppqWD83v345RhFdirQNAYIWnn2HICD/ZtF9AUWWiilxVVF81sgtwcIVT1BxiEK+S3R1gCpHPFL7/YERj9goN5EIx3t38lTZKcBXQwQjcDfzeJvafFdONG/s62Qn4GuBohG2BXAD/zbxS8HRqueZ/cFR4sMkxiAqPrhysEuBR8iJn1CRr8iEZ9uyfr9rIL1mNQAxHDX3i8A5M4DCmaEYoCeUQzQM4oBekYxQM8oBugZ7wIOMecGDnsRUgAAAABJRU5ErkJggg==",
     Farm = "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",
+    Crosshair = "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",
     Rewards = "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",
 }
 
@@ -31480,6 +31481,842 @@ end)()
 end)()
 
 do local g = getgenv and getgenv() if g and g.EggzyStopAt == "drivingempire" then warn("[EggzyStop] stopped before: drivingempire") do return end end end
+-- ===================== MM2: CROSSHAIR (the Crosshair Designer from the Rivals tools) =====================
+-- Same designer code as the Rivals/Universal Vision page (30 pictures, 100 line and ring shapes, your own PNGs from the EggzyCrosshairs workspace folder); only the settings
+-- table, save file and page are new here. Settings are saved to EggzyHub_MM2Crosshair.json.
+;(function()
+    if Config.Game ~= "mm2" then return end
+    local HttpService = game:GetService("HttpService")
+    local F = {}
+    local CFGFILE = "EggzyHub_MM2Crosshair.json"
+    local S = {
+        XhairOn = false, XhairPreset = "03 Classic - Cyan", XhairCustom = false, XhairR = 255, XhairG = 255, XhairB = 255,
+        XhairScale = 1, XhairThick = 2, XhairOpacity = 100, XhairOutline = true,
+    }
+    pcall(function()
+        if typeof(isfile) == "function" and isfile(CFGFILE) then
+            local saved = HttpService:JSONDecode(readfile(CFGFILE))
+            if type(saved) == "table" then
+                for k, v in pairs(saved) do
+                    if S[k] ~= nil and type(v) == type(S[k]) then S[k] = v end
+                end
+            end
+        end
+    end)
+    local function save() pcall(function() writefile(CFGFILE, HttpService:JSONEncode(S)) end) end
+
+    ;(function()
+        local function rgb(r, g, b) return Color3.fromRGB(r, g, b) end
+        local XCOLORS = {
+            { "Red", rgb(255, 60, 60) }, { "Green", rgb(80, 255, 80) }, { "Cyan", rgb(0, 230, 255) },
+            { "Yellow", rgb(255, 225, 0) }, { "White", rgb(255, 255, 255) },
+        }
+        -- item kinds: {"r", x0, y0, x1, y1} edge rectangle; {"c", cx, cy, w, h, rot} centred rotated rectangle; {"o", radius, thickness} ring;
+        -- {"d", radius} filled round dot; {"s", half, thickness, rot} square outline; {"px", rows, palette, cell} pixel picture; {"g", radius} soft glow; {"img", url} your own image
+        local function arms(g, l, T, skip)
+            local h = T / 2
+            local out = {}
+            if skip ~= "L" then out[#out + 1] = { "r", -g - l, -h, -g, h } end
+            if skip ~= "R" then out[#out + 1] = { "r", g, -h, g + l, h } end
+            if skip ~= "U" then out[#out + 1] = { "r", -h, -g - l, h, -g } end
+            if skip ~= "D" then out[#out + 1] = { "r", -h, g, h, g + l } end
+            return out
+        end
+        local function diag(g, l, T)
+            local out = {}
+            local d = (g + l / 2) * 0.70710678
+            for _, sx in ipairs({ -1, 1 }) do
+                for _, sy in ipairs({ -1, 1 }) do
+                    out[#out + 1] = { "c", sx * d, sy * d, l, T, (sx * sy > 0) and 45 or -45 }
+                end
+            end
+            return out
+        end
+        local function merge(a, b) for _, v in ipairs(b) do a[#a + 1] = v end return a end
+        local STYLES = {
+            { "Classic", function(T) return arms(4, 10, T) end },
+            { "Tight", function(T) return arms(2, 6, T) end },
+            { "Long", function(T) return arms(6, 18, T) end },
+            { "Plus", function(T) return arms(0, 12, T) end },
+            { "Dot", function(T) return { { "d", T } } end },
+            { "Big Dot", function(T) return { { "d", T * 2.5 } } end },
+            { "Cross Dot", function(T) return merge(arms(5, 9, T), { { "d", math.max(1, T * 0.75) } }) end },
+            { "T Shape", function(T) return arms(4, 10, T, "U") end },
+            { "Inverted T", function(T) return arms(4, 10, T, "D") end },
+            { "X", function(T) return diag(3, 9, T) end },
+            { "X Dot", function(T) return merge(diag(4, 8, T), { { "d", math.max(1, T * 0.75) } }) end },
+            { "Circle", function(T) return { { "o", 12, T } } end },
+            { "Circle Dot", function(T) return { { "o", 10, T }, { "d", T * 0.75 } } end },
+            { "Circle Cross", function(T) return merge({ { "o", 13, T } }, arms(3, 6, T)) end },
+            { "Small Ring", function(T) return { { "o", 5, T } } end },
+            { "Brackets", function(T)
+                local out, h = {}, T / 2
+                for _, sx in ipairs({ -1, 1 }) do
+                    for _, sy in ipairs({ -1, 1 }) do
+                        local ox, oy, ix, iy = sx * 9, sy * 9, sx * 3, sy * 3
+                        out[#out + 1] = { "r", math.min(ox, ix), oy - h, math.max(ox, ix), oy + h }
+                        out[#out + 1] = { "r", ox - h, math.min(oy, iy), ox + h, math.max(oy, iy) }
+                    end
+                end
+                return out
+            end },
+            { "Chevron", function(T) return { { "c", 3.5, 2.5, 10, T, 45 }, { "c", -3.5, 2.5, 10, T, -45 } } end },
+            { "Diamond", function(T) return { { "s", 7, T, 45 } } end },
+            { "Square", function(T) return { { "s", 8, T, 0 } } end },
+            { "Dash Cross", function(T) return merge(arms(3, 4, T), arms(10, 4, T)) end },
+        }
+        -- pixel pictures: "." empty, a = main color (follows "Use Own Color"), b = dark outline (follows "Black Outline"), c = highlight, d = accent, e = second tone
+        local BM = {
+            heart = {
+                "...............",
+                "...............",
+                "....b.....b....",
+                "..bbabb.bbabb..",
+                ".baacaabaaaaab.",
+                ".baacaaaaaaaab.",
+                ".baaaaaaaaaaab.",
+                ".baaaaaaaaaaab.",
+                "..baaaaaaaaab..",
+                "...baaaaaaab...",
+                "....baaaaab....",
+                ".....baaab.....",
+                "......bab......",
+                ".......b.......",
+                "...............",
+            },
+            heart_small = {
+                "...........",
+                "...........",
+                "..bbb.bbb..",
+                ".baaabaaab.",
+                ".baaaaaaab.",
+                ".baaaaaaab.",
+                ".baaaaaaab.",
+                "..baaaaab..",
+                "...baaab...",
+                "....bbb....",
+                "...........",
+            },
+            heart_outline = {
+                "...............",
+                "...............",
+                "...............",
+                "....a.....a....",
+                "..aa.aa.aa.aa..",
+                "..a....a....a..",
+                "..a.........a..",
+                "..a.........a..",
+                "...a.......a...",
+                "....a.....a....",
+                ".....a...a.....",
+                "......a.a......",
+                ".......a.......",
+                "...............",
+                "...............",
+            },
+            heart_cross = {
+                "..........a..........",
+                "..........a..........",
+                "..........a..........",
+                "..........a..........",
+                ".....................",
+                ".....................",
+                ".....................",
+                ".....................",
+                ".......aaa.aaa.......",
+                ".......aaaaaaa.......",
+                "aaaa...aaaaaaa...aaaa",
+                ".......aaaaaaa.......",
+                "........aaaaa........",
+                ".........aaa.........",
+                ".....................",
+                ".....................",
+                ".....................",
+                "..........a..........",
+                "..........a..........",
+                "..........a..........",
+                "..........a..........",
+            },
+            star = {
+                ".................",
+                "........b........",
+                ".......bab.......",
+                ".......bab.......",
+                "......baaab......",
+                "......baaab......",
+                "...bbbaaaaabbb...",
+                "..baaaaaaaaaaab..",
+                "...baaaaaaaaab...",
+                "....baaaaaaab....",
+                "....baaaaaaab....",
+                "....baaaaaaab....",
+                "....baaabaaab....",
+                "....babb.bbab....",
+                ".....b.....b.....",
+                ".................",
+                ".................",
+            },
+            star_outline = {
+                ".................",
+                "........a........",
+                "........a........",
+                ".......a.a.......",
+                ".......a.a.......",
+                "......a...a......",
+                ".aaaaa.....aaaaa.",
+                "..a...........a..",
+                "...a.........a...",
+                "....a.......a....",
+                ".....a.....a.....",
+                ".....a.....a.....",
+                "....a..aaa..a....",
+                "....a.a...a.a....",
+                "....aa.....aa....",
+                ".................",
+                ".................",
+            },
+            star_gold = {
+                ".................",
+                "........b........",
+                ".......bab.......",
+                ".......bab.......",
+                "......bccab......",
+                ".....bbcaabb.....",
+                "..bbbaccaaaabbb..",
+                ".baaaaaaaaaaaaab.",
+                "..bbaaaaaaaaabb..",
+                "....baaaaaaab....",
+                "....baaaaaaab....",
+                "....baaaaaaab....",
+                "....baaabaaab....",
+                "....babb.bbab....",
+                ".....b.....b.....",
+                ".................",
+                ".................",
+            },
+            sparkle = {
+                "...............",
+                ".......a.......",
+                ".......a.......",
+                ".......a.......",
+                ".......a.......",
+                "......aaa......",
+                ".....aaaaa.....",
+                ".aaaaaaaaaaaaa.",
+                ".....aaaaa.....",
+                "......aaa......",
+                ".......a.......",
+                ".......a.......",
+                ".......a.......",
+                ".......a.......",
+                "...............",
+            },
+            sparkle_rays = {
+                "...............",
+                ".......a.......",
+                ".......a.......",
+                ".......a.......",
+                "......aaa......",
+                "......aaa......",
+                ".....aacaa.....",
+                ".aaaaacccaaaaa.",
+                ".....aacaa.....",
+                "......aaa......",
+                "......aaa......",
+                ".......a.......",
+                ".......a.......",
+                ".......a.......",
+                "...............",
+            },
+            cross = {
+                "........b........",
+                ".......bab.......",
+                "......baaab......",
+                "......baaab......",
+                "...bbbbaaabbbb...",
+                "..baaaaaaaaaaab..",
+                "..baaaaaaaaaaab..",
+                "...bbbbaaabbbb...",
+                "......baaab......",
+                "......baaab......",
+                "......baaab......",
+                "......baaab......",
+                "......baaab......",
+                "......baaab......",
+                "......baaab......",
+                "......baaab......",
+                ".......bbb.......",
+            },
+            pentagram = {
+                ".....................",
+                ".......aaaaaaa.......",
+                ".....aaa..a..aaa.....",
+                "....aa...aaa...aa....",
+                "...aa....aaa....aa...",
+                "..aa.....a.a.....aa..",
+                "..a.....aa.aa.....a..",
+                ".aa.....aa.aa.....aa.",
+                ".aaaaaaaaaaaaaaaaaaa.",
+                ".a.aa..aa...aa..aa.a.",
+                ".a..aaaaa...aaaaa..a.",
+                ".a....aa.....aa....a.",
+                ".a....aaa...aaa....a.",
+                ".aa...aaaaaaaaa...aa.",
+                "..a...a..aaa..a...a..",
+                "..aa.aa.aa.aa.aa.aa..",
+                "...aaaaa.....aaaaa...",
+                "....aaa.......aaa....",
+                ".....aaa.....aaa.....",
+                ".......aaaaaaa.......",
+                ".....................",
+            },
+            paw = {
+                "...............",
+                "....aa...aa....",
+                "....aaa.aaa....",
+                "....aaa.aaa....",
+                ".aa.aa...aa.aa.",
+                ".aaa.......aaa.",
+                ".aaa.......aaa.",
+                ".aa.........aa.",
+                "......aaa......",
+                ".....aaaaaa....",
+                "....aaaaaaa....",
+                "....aaaaaaa....",
+                "....aaaaaaa....",
+                "......aaaa.....",
+                "...............",
+            },
+            cat = {
+                "...................",
+                "...................",
+                "...bb.........bb...",
+                "..baab.......baab..",
+                "..baaab.....baaab..",
+                "..baaaabbbbbaaaab..",
+                "..baaaaaaaaaaaaab..",
+                "..baaaaaaaaaaaaab..",
+                "..baaaaaaaaaaaaab..",
+                ".baaaaaaaaaaaaaaab.",
+                ".baaaacaaaaacaaaab.",
+                ".baaaacaaaaacaaaab.",
+                ".baaaaaaaaaaaaaaab.",
+                "..baaaaaadaaaaaab..",
+                "...baaaaaaaaaaab...",
+                "....baaaaaaaaab....",
+                ".....bbbaaabbb.....",
+                "........bbb........",
+                "...................",
+            },
+            pixel_cat = {
+                "...............",
+                "..a.........a..",
+                "..aa.......aa..",
+                "..aaaaaaaaaaa..",
+                "..aaaaaaaaaaa..",
+                "..aabaaaaabaa..",
+                "..aabaaaaabaa..",
+                "c.aaaaadaaaaa.c",
+                "..aaaaaaaaaaa..",
+                "c.aaaaaaaaaaa.c",
+                "...aaaaaaaaa...",
+                "...............",
+            },
+            bunny = {
+                "...................",
+                "......bb...bb......",
+                ".....baab.baab.....",
+                "....baaab.baaab....",
+                "....baaab.baaab....",
+                "....baaab.baaab....",
+                "....baaab.baaab....",
+                "....baaab.baaab....",
+                "....baaabbbaaab....",
+                ".....baaaaaaab.....",
+                "....baaaaaaaaab....",
+                "...baaaaaaaaaaab...",
+                "...baaabaaaabaab...",
+                "...baaaaaaaaaaab...",
+                "...baaaaaadaaaab...",
+                "....baaaaaaaaab....",
+                ".....bbaaaaabb.....",
+                ".......bbbbb.......",
+                "...................",
+            },
+            smiley = {
+                "......bbbbb......",
+                "....bbaaaaabb....",
+                "...baaaaaaaaab...",
+                "..baaaaaaaaaaab..",
+                ".baaaaaaaaaaaaab.",
+                ".baaaaaaaaaaaaab.",
+                "baaaabaaaaabaaaab",
+                "baaaabaaaaabaaaab",
+                "baaaaaaaaaaaaaaab",
+                "baaaaaaaaaaaaaaab",
+                "baaabaaaaaabaaaab",
+                ".baaabaaaabaaaab.",
+                ".baaaabbbbaaaaab.",
+                "..baaaaaaaaaaab..",
+                "...baaaaaaaaab...",
+                "....bbaaaaabb....",
+                "......bbbbb......",
+            },
+            skull = {
+                "........b........",
+                ".....bbbabbb.....",
+                "...bbaaaaaaabb...",
+                "..baaaaaaaaaaab..",
+                "..baaaaaaaaaaab..",
+                ".baaaaaaaaaaaaab.",
+                ".baaaaaaaaaaaaab.",
+                ".baaabbaaabbaaab.",
+                "..baabbaaabbaaab.",
+                "..baaaaaaaaaaab..",
+                "...bbaaabaaaab...",
+                "....baaaaaaab....",
+                "....baaaaaaab....",
+                "....babababab....",
+                "....babababab....",
+                ".....bbbbbbb.....",
+                ".................",
+            },
+            ghost = {
+                "........b........",
+                ".....bbbabbb.....",
+                "...bbaaaaaaabb...",
+                "..baaaaaaaaaaab..",
+                "..baaaaaaaaaaab..",
+                ".baaaaaaaaaaaaab.",
+                ".baaaaaaaaaaaaab.",
+                ".baaaabaaabaaaab.",
+                ".baaaabaaabaaaab.",
+                ".baaaaaaaaaaaaab.",
+                ".baaaaaaaaaaaaab.",
+                ".baaaaaabaaaaaab.",
+                ".baabaaabaaabaab.",
+                "..bb.bab.bab.bb..",
+                "......b...b......",
+                ".................",
+                ".................",
+            },
+            donut = {
+                ".........b.........",
+                "......bbbebbb......",
+                "....bbeeeeeeebb....",
+                "...beeeaaaaaeeeb...",
+                "..beeaaaaacaaaeeb..",
+                "..beaacaaaaaaaaeb..",
+                ".beeaaaaaaaaaaaeeb.",
+                ".beacaaabbbcaaaaeb.",
+                ".beaaaab...baacaeb.",
+                "beeaaaab...baaaaeeb",
+                ".beaaaab...baaaaeeb",
+                ".beacaaabbbaaaaaeb.",
+                ".beeaaaaaaaaacaeeb.",
+                "..beaaaaaaaaaaaeeb.",
+                "..beeaaacaaaaaeeb..",
+                "...beeeaaaaaeeeb...",
+                "....bbeeeeeeeeb....",
+                "......bbbeebbb.....",
+                ".........bb........",
+            },
+            lightning = {
+                ".........bb......",
+                "........baab.....",
+                "........baab.....",
+                ".......baaab.....",
+                "......baaab......",
+                ".....baaaab......",
+                ".....baaabbbb....",
+                "....baaaaaaaab...",
+                "...baaaaaaaab....",
+                "....bbbbaaab.....",
+                ".......baab......",
+                "......baaab......",
+                "......baab.......",
+                "......bab........",
+                ".....bab.........",
+                "......b..........",
+                ".................",
+            },
+            flame = {
+                ".................",
+                "........bb.......",
+                ".......baab......",
+                ".......baab......",
+                "......baaaab.....",
+                "......baaaaab....",
+                "....bbbaaaaab....",
+                "...baaaaaaaaab...",
+                "...baaaaaaaaab...",
+                "..baaaacccaaaab..",
+                "...baacccccaab...",
+                "...baacccccaab...",
+                "...baacccccaab...",
+                "....bacccccab....",
+                ".....bacccab.....",
+                "......bbbbb......",
+                ".................",
+            },
+            crescent = {
+                ".................",
+                ".....bb..........",
+                "....baab.........",
+                "...baaab.........",
+                "..baaab..........",
+                ".baaaab..........",
+                ".baaaab..........",
+                ".baaaab..........",
+                "baaaaab..........",
+                ".baaaab..........",
+                ".baaaab..........",
+                ".baaaaab.........",
+                "..baaaaabbb......",
+                "...baaaaaaab.....",
+                "....baaaaaaab....",
+                ".....bbbabbb.....",
+                "........b........",
+            },
+            gem = {
+                ".................",
+                ".....bbbbbbb.....",
+                "....baaaaaaab....",
+                "...baaaaaaaaab...",
+                "..baaaaaaaaaaab..",
+                ".baaaaaaaaaaaaab.",
+                ".baaaaaaaaaaaaab.",
+                ".bcccccccccccccb.",
+                "..baaaaaaaaaaab..",
+                "...baaaaaaaaab...",
+                "...baaaaaaaaab...",
+                "....baaaaaaab....",
+                ".....baaaaab.....",
+                "......baaab......",
+                ".......bab.......",
+                "........b........",
+                ".................",
+            },
+        }
+        local GALLERY = {
+            { "Heart", "heart_small", rgb(255, 105, 180) }, { "Red Heart", "heart", rgb(255, 45, 70) }, { "Green Heart", "heart", rgb(60, 230, 90) },
+            { "Blue Heart", "heart", rgb(50, 110, 255) }, { "Yellow Heart", "heart", rgb(255, 215, 40) }, { "Outline Heart", "heart_outline", rgb(255, 130, 200) },
+            { "Heart Cross", "heart_cross", rgb(0, 220, 255) }, { "Star", "star", rgb(255, 215, 60) }, { "Star Outline", "star_outline", rgb(190, 170, 255) },
+            { "Sparkle", "sparkle", rgb(255, 255, 255) }, { "Pink Sparkle", "sparkle_rays", rgb(255, 130, 220) }, { "Gold Star", "star_gold", rgb(255, 190, 30) },
+            { "Cross", "cross", rgb(240, 240, 255) }, { "Pentagram", "pentagram", rgb(230, 40, 50) }, { "Paw", "paw", rgb(255, 255, 255) },
+            { "Cat", "cat", rgb(230, 230, 240) }, { "Pixel Cat", "pixel_cat", rgb(200, 200, 210) }, { "Bunny", "bunny", rgb(250, 240, 245) },
+            { "Smiley", "smiley", rgb(255, 220, 40) }, { "Skull", "skull", rgb(235, 235, 235) }, { "Ghost", "ghost", rgb(240, 240, 255) },
+            { "Orb", nil, rgb(170, 90, 255), 4 }, { "Glowing Circle", nil, rgb(0, 230, 255), 7 }, { "Donut", "donut", rgb(255, 120, 175) },
+            { "Blue Donut", "donut", rgb(90, 190, 255) }, { "Lightning", "lightning", rgb(255, 230, 50) }, { "Flame", "flame", rgb(255, 130, 30) },
+            { "Crescent", "crescent", rgb(255, 240, 170) }, { "Gem", "gem", rgb(70, 220, 255) },
+        }
+        local PRESETS, NAMES, BYNAME, TILES = {}, {}, {}, {}
+        for si, st in ipairs(STYLES) do
+            for ci, col in ipairs(XCOLORS) do
+                local name = string.format("%02d %s - %s", (si - 1) * 5 + ci, st[1], col[1])
+                local p = { name = name, build = st[2], color = col[2] }
+                PRESETS[#PRESETS + 1] = p
+                NAMES[#NAMES + 1] = name
+                BYNAME[name] = p
+            end
+        end
+        TILES[1] = { name = "Default", build = function(T) return arms(2, 5, 2) end, color = rgb(150, 150, 160), ts = 1.4 }
+        for _, g in ipairs(GALLERY) do
+            local pal = { b = rgb(22, 10, 22), c = rgb(255, 255, 255), d = rgb(255, 150, 180), e = rgb(225, 175, 110) }
+            local p = { name = g[1], color = g[3], ts = g[4] and 2.2 or 1.4 }
+            if g[2] then
+                pal.a = g[3]
+                p.build = function() return { { "px", BM[g[2]], pal, 2 } } end
+            else
+                p.build = function() return { { "g", g[4] } } end
+            end
+            TILES[#TILES + 1] = p
+            BYNAME[p.name] = p
+        end
+        pcall(function()
+            if typeof(isfolder) ~= "function" or typeof(listfiles) ~= "function" or typeof(getcustomasset) ~= "function" then return end
+            if not isfolder("EggzyCrosshairs") and typeof(makefolder) == "function" then makefolder("EggzyCrosshairs") end
+            for _, path in ipairs(listfiles("EggzyCrosshairs")) do
+                local low = string.lower(path)
+                if string.match(low, "%.png$") or string.match(low, "%.jpg$") or string.match(low, "%.jpeg$") then
+                    local file = string.match(path, "([^/\\]+)$") or path
+                    local nm = "My " .. string.gsub(file, "%.%w+$", "")
+                    local url
+                    pcall(function() url = getcustomasset(path) end)
+                    if url and not BYNAME[nm] then
+                        local p = { name = nm, color = Color3.new(1, 1, 1), ts = 1, build = function() return { { "img", url } } end }
+                        TILES[#TILES + 1] = p
+                        BYNAME[nm] = p
+                    end
+                end
+            end
+        end)
+        F.xhairNames = NAMES
+        F.xhairCount = #PRESETS
+        F.xhairTiles = #TILES - 1
+
+        local sg
+        local marks = {}
+        local function round(v) return math.floor(v + 0.5) end
+        local function clear()
+            if sg then pcall(function() sg:Destroy() end) sg = nil end
+        end
+        -- o: sc (scale), col (main color), tr (transparency 0..1), out (outline on), fit (tile preview box in px, or nil)
+        local function drawItems(root, items, o)
+            local sc, col, tr, out = o.sc, o.col, o.tr, o.out
+            local function fill(f, z)
+                f.BackgroundColor3 = col
+                f.BackgroundTransparency = tr
+                f.BorderSizePixel = 0
+                f.ZIndex = z or 2
+                f.Parent = root
+                if out then
+                    local st = Instance.new("UIStroke")
+                    st.Color = Color3.new(0, 0, 0)
+                    st.Thickness = 1
+                    st.Transparency = tr
+                    st.Parent = f
+                end
+            end
+            local function ring(r, t, z, color, transp)
+                local f = Instance.new("Frame")
+                f.AnchorPoint = Vector2.new(0.5, 0.5)
+                f.Position = UDim2.fromOffset(0, 0)
+                f.Size = UDim2.fromOffset(math.max(1, round(r * 2)), math.max(1, round(r * 2)))
+                f.BackgroundTransparency = 1
+                f.BorderSizePixel = 0
+                f.ZIndex = z
+                f.Parent = root
+                Instance.new("UICorner", f).CornerRadius = UDim.new(0.5, 0)
+                local st = Instance.new("UIStroke")
+                st.Color = color
+                st.Thickness = math.max(1, round(t))
+                st.Transparency = transp
+                st.Parent = f
+            end
+            for _, it in ipairs(items) do
+                local k = it[1]
+                if k == "r" then
+                    local x0, y0, x1, y1 = round(it[2] * sc), round(it[3] * sc), round(it[4] * sc), round(it[5] * sc)
+                    local f = Instance.new("Frame")
+                    f.Position = UDim2.fromOffset(x0, y0)
+                    f.Size = UDim2.fromOffset(math.max(1, x1 - x0), math.max(1, y1 - y0))
+                    fill(f)
+                elseif k == "c" then
+                    local f = Instance.new("Frame")
+                    f.AnchorPoint = Vector2.new(0.5, 0.5)
+                    f.Position = UDim2.fromOffset(round(it[2] * sc), round(it[3] * sc))
+                    f.Size = UDim2.fromOffset(math.max(1, round(it[4] * sc)), math.max(1, round(it[5] * sc)))
+                    f.Rotation = it[6]
+                    fill(f)
+                elseif k == "d" then
+                    local r = math.max(1, it[2] * sc)
+                    local f = Instance.new("Frame")
+                    f.AnchorPoint = Vector2.new(0.5, 0.5)
+                    f.Position = UDim2.fromOffset(0, 0)
+                    f.Size = UDim2.fromOffset(math.max(1, round(r * 2)), math.max(1, round(r * 2)))
+                    Instance.new("UICorner", f).CornerRadius = UDim.new(0.5, 0)
+                    fill(f)
+                elseif k == "o" then
+                    if out then ring(it[2] * sc, it[3] + 2, 1, Color3.new(0, 0, 0), tr) end
+                    ring(it[2] * sc, it[3], 2, col, tr)
+                elseif k == "s" then
+                    local f = Instance.new("Frame")
+                    f.AnchorPoint = Vector2.new(0.5, 0.5)
+                    f.Position = UDim2.fromOffset(0, 0)
+                    f.Size = UDim2.fromOffset(round(it[2] * 2 * sc), round(it[2] * 2 * sc))
+                    f.Rotation = it[4]
+                    f.BackgroundTransparency = 1
+                    f.BorderSizePixel = 0
+                    f.ZIndex = 2
+                    f.Parent = root
+                    local st = Instance.new("UIStroke")
+                    st.Color = col
+                    st.Thickness = math.max(1, round(it[3]))
+                    st.Transparency = tr
+                    st.Parent = f
+                elseif k == "px" then
+                    local rows, pal = it[2], it[3]
+                    local nc, nr = #rows[1], #rows
+                    local cp = o.fit and math.max(1, math.floor(o.fit / math.max(nc, nr))) or math.max(1, round(it[4] * sc))
+                    local ox, oy = -math.floor(nc * cp / 2), -math.floor(nr * cp / 2)
+                    for y = 1, nr do
+                        local row = rows[y]
+                        local x = 1
+                        while x <= nc do
+                            local ch = string.sub(row, x, x)
+                            if ch ~= "." and not (ch == "b" and not out) then
+                                local x2 = x
+                                while x2 < nc and string.sub(row, x2 + 1, x2 + 1) == ch do x2 = x2 + 1 end
+                                local f = Instance.new("Frame")
+                                f.Position = UDim2.fromOffset(ox + (x - 1) * cp, oy + (y - 1) * cp)
+                                f.Size = UDim2.fromOffset((x2 - x + 1) * cp, cp)
+                                f.BackgroundColor3 = (ch == "a") and col or (pal[ch] or col)
+                                f.BackgroundTransparency = tr
+                                f.BorderSizePixel = 0
+                                f.ZIndex = 2
+                                f.Parent = root
+                                x = x2 + 1
+                            else
+                                x = x + 1
+                            end
+                        end
+                    end
+                elseif k == "g" then
+                    local R = it[2] * sc
+                    for i = 1, 6 do
+                        local r = R * (1.25 - 0.2 * (i - 1))
+                        local t = 1 - (1 - (0.9 - 0.14 * i)) * (1 - tr)
+                        local f = Instance.new("Frame")
+                        f.AnchorPoint = Vector2.new(0.5, 0.5)
+                        f.Position = UDim2.fromOffset(0, 0)
+                        f.Size = UDim2.fromOffset(math.max(1, round(r * 2)), math.max(1, round(r * 2)))
+                        f.BackgroundColor3 = (i == 6) and Color3.new(1, 1, 1) or col
+                        f.BackgroundTransparency = t
+                        f.BorderSizePixel = 0
+                        f.ZIndex = i
+                        f.Parent = root
+                        Instance.new("UICorner", f).CornerRadius = UDim.new(0.5, 0)
+                    end
+                elseif k == "img" then
+                    local px = o.fit or math.max(8, round(32 * sc))
+                    local f = Instance.new("ImageLabel")
+                    f.AnchorPoint = Vector2.new(0.5, 0.5)
+                    f.Position = UDim2.fromOffset(0, 0)
+                    f.Size = UDim2.fromOffset(px, px)
+                    f.BackgroundTransparency = 1
+                    f.BorderSizePixel = 0
+                    f.Image = it[2]
+                    f.ImageTransparency = tr
+                    f.ZIndex = 2
+                    f.Parent = root
+                end
+            end
+        end
+        local function mark()
+            local cur = S.XhairOn and S.XhairPreset or "Default"
+            for _, m in ipairs(marks) do
+                local on = (m.name == cur)
+                m.stroke.Color = on and Theme.Accent or Theme.BorderSoft
+                m.stroke.Thickness = on and 2 or 1
+                m.stroke.Transparency = on and 0 or 0.6
+            end
+        end
+        local function apply()
+            clear()
+            mark()
+            if not S.XhairOn then return end
+            local preset = BYNAME[S.XhairPreset] or PRESETS[1]
+            local col = preset.color
+            if S.XhairCustom then col = Color3.fromRGB(math.clamp(S.XhairR, 0, 255), math.clamp(S.XhairG, 0, 255), math.clamp(S.XhairB, 0, 255)) end
+            sg = Instance.new("ScreenGui")
+            sg.Name = "EggzyCrosshair"
+            sg.ResetOnSpawn = false
+            sg.IgnoreGuiInset = true
+            sg.DisplayOrder = 900
+            sg.Parent = guiParent()
+            local root = Instance.new("Frame")
+            root.Size = UDim2.fromOffset(0, 0)
+            root.Position = UDim2.fromScale(0.5, 0.5)
+            root.BackgroundTransparency = 1
+            root.Parent = sg
+            drawItems(root, preset.build(math.clamp(S.XhairThick, 1, 8)), {
+                sc = math.clamp(S.XhairScale, 0.3, 6), col = col, tr = 1 - math.clamp(S.XhairOpacity, 5, 100) / 100, out = S.XhairOutline,
+            })
+        end
+        F.xhairApply = apply
+        -- the picture grid shown in the Vision page card: Default (= off) plus every picture; the clicked one turns the crosshair on
+        F.xhairGallery = function(parent, order)
+            local wrap = Instance.new("Frame")
+            wrap.Size = UDim2.new(1, 0, 0, 0)
+            wrap.AutomaticSize = Enum.AutomaticSize.Y
+            wrap.BackgroundTransparency = 1
+            wrap.LayoutOrder = order
+            wrap.Parent = parent
+            local grid = Instance.new("UIGridLayout", wrap)
+            grid.CellSize = UDim2.fromOffset(78, 82)
+            grid.CellPadding = UDim2.fromOffset(6, 6)
+            grid.SortOrder = Enum.SortOrder.LayoutOrder
+            for i, p in ipairs(TILES) do
+                local b = Instance.new("TextButton")
+                b.BackgroundColor3 = Theme.Surface
+                b.BackgroundTransparency = 0.15
+                b.BorderSizePixel = 0
+                b.Text = ""
+                b.AutoButtonColor = false
+                b.LayoutOrder = i
+                b.Parent = wrap
+                Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8)
+                local st = Instance.new("UIStroke")
+                st.Color = Theme.BorderSoft
+                st.Thickness = 1
+                st.Transparency = 0.6
+                st.Parent = b
+                local holder = Instance.new("Frame")
+                holder.Size = UDim2.fromOffset(0, 0)
+                holder.Position = UDim2.new(0.5, 0, 0, 33)
+                holder.BackgroundTransparency = 1
+                holder.Parent = b
+                pcall(function() drawItems(holder, p.build(2), { sc = p.ts or 1.4, col = p.color, tr = 0, out = true, fit = 44 }) end)
+                local lbl = Instance.new("TextLabel")
+                lbl.Size = UDim2.new(1, -6, 0, 20)
+                lbl.Position = UDim2.new(0, 3, 1, -22)
+                lbl.BackgroundTransparency = 1
+                lbl.Text = p.name
+                lbl.TextColor3 = Theme.TextDim
+                lbl.Font = Enum.Font.GothamMedium
+                lbl.TextSize = 10
+                lbl.TextWrapped = true
+                lbl.Parent = b
+                marks[#marks + 1] = { name = p.name, stroke = st }
+                b.MouseButton1Click:Connect(function()
+                    if p.name == "Default" then
+                        S.XhairOn = false
+                    else
+                        S.XhairOn = true
+                        S.XhairPreset = p.name
+                    end
+                    save()
+                    apply()
+                end)
+            end
+            mark()
+        end
+        task.spawn(function()
+            while Alive do task.wait(1) end
+            clear()
+        end)
+        apply()
+    end)()
+
+    createNavButton("Crosshair", 8, "+")
+    local xhPage = createPage("Crosshair")
+    local _, xb = createCard(xhPage, "Crosshair", 1)
+    local function set(key, fn)
+        return function(v) S[key] = v save() F.xhairApply() if fn then fn(v) end end
+    end
+    F.xhairGallery(xb, 1)
+    local function presetIndex()
+        for i, n in ipairs(F.xhairNames) do if n == S.XhairPreset then return i end end
+        return 1
+    end
+    createValueRow(xb, "Line + ring shape (1-" .. tostring(F.xhairCount) .. ")", presetIndex, function(v)
+        local i = math.clamp(math.floor(v + 0.5), 1, F.xhairCount)
+        S.XhairPreset = F.xhairNames[i]
+        S.XhairOn = true
+        save()
+        F.xhairApply()
+    end, 1, 1, F.xhairCount, 2)
+    createValueRow(xb, "Size", function() return S.XhairScale end, set("XhairScale"), 0.1, 0.3, 6, 3)
+    createValueRow(xb, "Thickness", function() return S.XhairThick end, set("XhairThick"), 1, 1, 8, 4)
+    createValueRow(xb, "Opacity", function() return S.XhairOpacity end, set("XhairOpacity"), 5, 5, 100, 5)
+    createToggle(xb, "Black Outline", 6, function() return S.XhairOutline end, set("XhairOutline"))
+    createToggle(xb, "Use Own Color", 7, function() return S.XhairCustom end, set("XhairCustom"), nil, "Ignores the preset color")
+    createValueRow(xb, "Color R", function() return S.XhairR end, set("XhairR"), 5, 0, 255, 8)
+    createValueRow(xb, "Color G", function() return S.XhairG end, set("XhairG"), 5, 0, 255, 9)
+    createValueRow(xb, "Color B", function() return S.XhairB end, set("XhairB"), 5, 0, 255, 10)
+end)()
+
 -- ===================== DRIVING EMPIRE =====================
 -- Game page built into the hub (Config.Games entry "drivingempire"). Written from the decoded logic of the Prism Core script; NOT verified in game.
 --   CONFIRMED in that decode: ReplicatedStorage.Remotes { AttemptATMBustStart, AttemptATMBustComplete, RequestStartJobSession, RequestEndJobSession };
