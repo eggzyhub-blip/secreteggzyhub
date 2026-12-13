@@ -200,7 +200,7 @@ local Config = {
     BuildNote = "v1.7.350-anticheat-evasion",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 505 },
+    Version = { Tweaks = 507 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -13619,7 +13619,7 @@ local chessPage = createPage("Chess")
     function ON.lineRaw(state)
         local cfg = Config.Chess.Online
         if not cfg.Enabled then return nil, "off" end
-        if not ON.bridgeUp() then return nil, "bridge is off (run stockfish_bridge.py), using the built-in engine" end
+        if not ON.testing and not ON.bridgeUp() then return nil, "bridge is off (run stockfish_bridge.py), using the built-in engine" end
         local fen = Chess.ToFEN(state)
         local hit = ON.cache[fen]
         if hit then return hit.pv, hit.src .. ", cached" end
@@ -13872,14 +13872,28 @@ local chessPage = createPage("Chess")
                     if lineRow then lineRow.Text = "-" end
                     setEngine("asking Stockfish...")
                     local tAsk = os.clock()
-                    local opv, osrc = ON.line(chessState)
+                    -- asked on its own thread: when Stockfish has not answered after StallSeconds the built-in engine answers instead, and a late Stockfish answer replaces it
+                    local late = { done = false }
+                    task.spawn(function()
+                        local okL, a, b = pcall(ON.line, chessState)
+                        if okL then late.pv, late.src = a, b else late.src = tostring(a) end
+                        late.done = true
+                    end)
+                    local stallS = on.StallSeconds or 5
+                    while not late.done and os.clock() - tAsk < stallS do
+                        task.wait(0.05)
+                        if stale() then return end
+                    end
                     if stale() then return end
+                    local opv, osrc = late.pv, late.src
+                    local stalled = not late.done
+                    if stalled then osrc = string.format("no answer after %d s", stallS) end
                     if opv then
                         drawPlan(opv, false)
                         setEngine(string.format("%s (%.1f s)", osrc, os.clock() - tAsk))
                         return
                     end
-                    if not on.LocalFallback then
+                    if not on.LocalFallback and not stalled then
                         setEngine("Stockfish unavailable, retrying:\n" .. tostring(osrc))
                         task.delay(5, function()
                             if Config.Chess.BestPlayESP and not espBusy and not stale() then updateBestPlayESP() end
@@ -13897,18 +13911,22 @@ local chessPage = createPage("Chess")
                         if #pv2 > 0 then drawPlan(pv2, false) end
                     end
                     espBusy = false -- the next move may start while the background retries below run
-                    for attempt = 1, 8 do
-                        local t0 = os.clock()
-                        while os.clock() - t0 < 6 do
-                            task.wait(0.25)
-                            if stale() or not Config.Chess.BestPlayESP then return end
-                        end
-                        local ropv, rsrc = ON.line(chessState)
-                        if stale() then return end
-                        if ropv then
-                            drawPlan(ropv, false)
-                            setEngine(string.format("%s (answered on retry %d)", rsrc, attempt))
+                    local attempt, lastTry = 1, os.clock()
+                    while attempt <= 8 do
+                        task.wait(0.25)
+                        if stale() or not Config.Chess.BestPlayESP then return end
+                        if late.done and late.pv then
+                            drawPlan(late.pv, false)
+                            setEngine(string.format("%s (answered after the built-in move, retry %d)", late.src, attempt))
                             return
+                        end
+                        if late.done and os.clock() - lastTry >= 6 then
+                            attempt, lastTry, late.done = attempt + 1, os.clock(), false
+                            task.spawn(function()
+                                local okR, a, b = pcall(ON.line, chessState)
+                                if okR then late.pv, late.src = a, b else late.pv, late.src = nil, tostring(a) end
+                                late.done = true
+                            end)
                         end
                     end
                     return
@@ -13987,7 +14005,9 @@ local chessPage = createPage("Chess")
                 ON.cache, ON.cacheN = {}, 0
                 for _, st in pairs(ON.state) do st.off, st.fails = 0, 0 end
                 ON.bridge.at = -100
+                ON.testing = true -- the test asks the online sources even when the bridge is off
                 local okT, pv, info = pcall(ON.line, Chess.NewGame())
+                ON.testing = false
                 if not okT then info = tostring(pv); pv = nil end
                 if engineRow then engineRow.Text = pv and ("TEST OK: " .. tostring(info)) or ("TEST FAILED: " .. tostring(info)) end
             end)
