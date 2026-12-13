@@ -130,7 +130,6 @@ pcall(function()
     end
 
     genv.EggzyCompatShims = shimmed
-    if #shimmed > 0 then print((__S0[28]) .. table.concat(shimmed, (__S0[29]))) end
 end)
 
 local Players = game:GetService((__S0[27]))
@@ -162,6 +161,7 @@ end
 -- Set HUB_OUTPUT = true here (only here, no getgenv switch) while debugging: console plus EggzyHub_log.txt (last 400 lines).
 local HUB_OUTPUT = false
 local rawPrint = print
+local warn = HUB_OUTPUT and warn or function() end -- same switch as print: nothing from the hub reaches the console unless HUB_OUTPUT is true
 local LOG_FILE = (__S0[38])
 local logBuf = {}
 if isfile and readfile and isfile(LOG_FILE) then
@@ -242,7 +242,7 @@ local Config = {
     BuildNote = (__S0[109]),
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 520 },
+    Version = { Tweaks = 521 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
