@@ -242,7 +242,7 @@ local Config = {
     BuildNote = (__S0[109]),
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 521 },
+    Version = { Tweaks = 522 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -8138,7 +8138,8 @@ Config.Chess = {
             name = (Config.__S[620]),
             Detect = function()
                 local pg = LocalPlayer:FindFirstChildOfClass((Config.__S[420]))
-                return pg ~= nil and pg:FindFirstChild((Config.__S[621])) ~= nil
+                local ui = pg and pg:FindFirstChild((Config.__S[621]))
+                return ui ~= nil and ui:FindFirstChild("Root") ~= nil -- Chess VR also has a ChessUI, but no Root
             end,
             -- Returns a Chess state built from the move list, or nil plus a reason (panel missing, or a
             -- move the parser could not resolve -- which also means something is unaccounted for, so
@@ -8254,6 +8255,89 @@ Config.Chess = {
         },
     },
 }
+
+-- Chess VR (GameId 10778230069). FROM YOUR DUMP (2026-12-13): moves are TextLabels under PlayerGui.ChessUI.Moves.ScrollingFrame ("1.", "d4", "d5", ...); each table in
+-- Workspace.ChessTables has Squares parts named 1..64 and two seats with attribute ChessColor (1 white, -1 black). DERIVED from square colors and seat positions: 1 = a1, 8 = h1, 64 = h8.
+do
+    local cache
+    local function myTable()
+        local tables = workspace:FindFirstChild("ChessTables")
+        if not tables then return nil end
+        local char = LocalPlayer.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        local seat = hum and hum.SeatPart
+        if seat and seat.Parent and seat.Parent.Parent == tables then
+            local c = seat:GetAttribute("ChessColor")
+            return seat.Parent, (c == 1 and "w") or (c == -1 and "b") or nil
+        end
+        -- not seated: a bot table that belongs to this player
+        for _, t in ipairs(tables:GetChildren()) do
+            if t:GetAttribute("OwnerId") == LocalPlayer.UserId then
+                local bot = t:FindFirstChild("BotNPC")
+                local c = bot and bot:GetAttribute("Color")
+                return t, (c == -1 and "w") or (c == 1 and "b") or nil
+            end
+        end
+        return nil
+    end
+    Config.Chess.Adapters.chessvr = {
+        name = "Chess VR",
+        Detect = function() return workspace:FindFirstChild("ChessTables") ~= nil end,
+        ReadBoard = function()
+            if not myTable() then return nil, "sit down at a chess table first" end
+            local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+            local ui = pg and pg:FindFirstChild("ChessUI")
+            local moves = ui and ui:FindFirstChild("Moves")
+            local list = moves and moves:FindFirstChildWhichIsA("ScrollingFrame")
+            if not list then return nil, "ChessUI.Moves list not found" end
+            local rows = {}
+            for index, row in ipairs(list:GetChildren()) do
+                if row:IsA("GuiObject") then
+                    local entry = { index = index, number = math.huge, plies = {} }
+                    for _, label in ipairs(row:GetDescendants()) do
+                        if label:IsA("TextLabel") or label:IsA("TextButton") then
+                            local text = label.Text:match("^%s*(.-)%s*$")
+                            local n = text:match("^(%d+)%.$")
+                            if n then entry.number = math.min(entry.number, tonumber(n))
+                            elseif text:match("^[KQRBNOa-h0]") then entry.plies[#entry.plies + 1] = text end
+                        end
+                    end
+                    rows[#rows + 1] = entry
+                end
+            end
+            table.sort(rows, function(a, b)
+                if a.number ~= b.number then return a.number < b.number end
+                return a.index < b.index
+            end)
+            local sanList = {}
+            for _, row in ipairs(rows) do
+                for _, san in ipairs(row.plies) do sanList[#sanList + 1] = san end
+            end
+            local sig = table.concat(sanList, " ")
+            if not (cache and cache.sig == sig) then
+                local hist = {}
+                local state, failAt, err = Chess.ReplaySAN(Chess.NewGame(), sanList, hist)
+                if not state then
+                    return nil, string.format("move %d (\"%s\") did not replay: %s", failAt, tostring(sanList[failAt]), tostring(err))
+                end
+                cache = { sig = sig, state = state, hist = hist }
+            end
+            local hist = {}
+            for i, st in ipairs(cache.hist) do hist[i] = Chess._internal.cloneState(st) end
+            return Chess._internal.cloneState(cache.state), hist, sanList
+        end,
+        PlayerColor = function()
+            local _, color = myTable()
+            if color then T3.chessOrientSrc = "your seat" end
+            return color
+        end,
+        GetSquareGui = function(rank, file)
+            local t = myTable()
+            local squares = t and t:FindFirstChild("Squares")
+            return squares and squares:FindFirstChild(tostring((rank - 1) * 8 + file))
+        end,
+    }
+end
 
 -- Blade Ball auto parry. FROM YOUR SCRIPT (pasted, not captured by me, UNVERIFIED on the current build): every name and number below.
 Config.Blade = {
@@ -13039,11 +13123,23 @@ local chessPage = createPage((Config.__S[826]))
     local function clearOverlay()
         for _, entry in ipairs(overlayStrokes) do
             if entry.stroke and entry.stroke.Parent then entry.stroke:Destroy() end
-            if entry.obj and entry.obj.Parent then entry.obj.ZIndex = entry.originalZIndex end
+            if entry.obj and entry.originalZIndex and entry.obj.Parent then entry.obj.ZIndex = entry.originalZIndex end
         end
         overlayStrokes = {}
     end
     local function addOverlayStroke(obj)
+        if typeof(obj) == "Instance" and obj:IsA("BasePart") then
+            local box = Instance.new("SelectionBox")
+            box.Name = "EggzyESPStroke"
+            box.Adornee = obj
+            box.Color3 = Color3.fromRGB(255, 221, 0)
+            box.LineThickness = 0.03
+            box.SurfaceColor3 = Color3.fromRGB(255, 221, 0)
+            box.SurfaceTransparency = 0.5
+            box.Parent = obj
+            overlayStrokes[#overlayStrokes + 1] = { stroke = box, obj = obj }
+            return
+        end
         if not obj or typeof(obj) ~= (Config.__S[264]) or not obj:IsA((Config.__S[715])) then return end
         local originalZIndex = obj.ZIndex
         obj.ZIndex = 1000 -- draw above whichever neighbor square would otherwise paint over our shared edge
