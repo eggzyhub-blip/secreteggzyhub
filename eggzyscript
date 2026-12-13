@@ -200,7 +200,7 @@ local Config = {
     BuildNote = "v1.7.350-anticheat-evasion",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 476 },
+    Version = { Tweaks = 498 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -8259,7 +8259,7 @@ Config.MM2.Throw    = { Cooldown = 0.6 }                           -- UNCALIBRAT
 Config.MM2.Fling    = { Seconds = 5.0, Spin = 1e5 }                -- Seconds = how long one fling lasts (5 s, as asked). Spin is UNCALIBRATED and untested: spin of your root part while it sits inside the target
 Config.MM2.AntiFling = { MaxSpin = 60, MaxSpeed = 300 }            -- UNCALIBRATED: a spin or speed above this on your root part is cancelled
 Config.MM2.TeleportBehind = 3                                      -- studs behind the target
-Config.MM2.Coins    = { Match = nil, Speed = 25, EmptySeconds = 3 } -- Match = function(inst) -> true for a collectable part: UNSET (no capture). Speed 25 is the value on your screenshot
+Config.MM2.Coins    = { Match = nil, Speed = 38, EmptySeconds = 3, Depth = 0, Delay = 0.1 } -- Speed 38, Depth 0, Delay 0.1 are fixed values (no sliders): the ones you set -- Match = function(inst) -> true for a collectable part: UNSET (no capture). Speed 25 is the value on your screenshot
 Config.MM2.Bag      = { IsFull = nil }                             -- IsFull = function() -> boolean: UNSET (no capture)
 Config.MM2.ObjEsp   = { MaxLabels = 25, MaxHighlights = 6 }
 Config.MM2.Match = {
@@ -8872,6 +8872,31 @@ do
                 end)
             end
         end
+        -- Fallback used while Config.MM2.Bag.IsFull is unset. ASSUMPTION, not captured: the bag count is a visible TextLabel in PlayerGui reading "a / b" whose path contains
+        -- coin, candy or bag; the bag is full when a >= b > 0. Set Config.MM2.Bag.IsFull to override once a capture gives the real label.
+        local bagLabel
+        local function autoBagFull()
+            if bagLabel and not bagLabel:IsDescendantOf(game) then bagLabel = nil end
+            if not bagLabel then
+                local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+                if not pg then return nil end
+                for _, inst in ipairs(pg:GetDescendants()) do
+                    if inst:IsA("TextLabel") and inst.Text:match("^%s*%d+%s*/%s*%d+%s*$") then
+                        local path = inst:GetFullName():lower()
+                        if path:find("coin", 1, true) or path:find("candy", 1, true) or path:find("bag", 1, true) then bagLabel = inst break end
+                    end
+                end
+                if not bagLabel then return nil end
+            end
+            local a, b = bagLabel.Text:match("^%s*(%d+)%s*/%s*(%d+)%s*$")
+            a, b = tonumber(a), tonumber(b)
+            if not (a and b) or b <= 0 then return nil end
+            return a >= b
+        end
+        local function bagFullFn()
+            if type(Config.MM2.Bag.IsFull) == "function" then return Config.MM2.Bag.IsFull end
+            return autoBagFull
+        end
         local watcher = { running = false, wasFull = false }
         local function bagActionOn()
             return State.MM2.BagReset or State.MM2.KillAllOnFull or State.MM2.FlingWhenDone
@@ -8882,7 +8907,7 @@ do
             task.spawn(function()
                 while Alive and bagActionOn() do
                     task.wait(0.5)
-                    local f = Config.MM2.Bag.IsFull
+                    local f = bagFullFn()
                     if type(f) == "function" then
                         local ok, full = pcall(f)
                         if ok then
@@ -8896,23 +8921,55 @@ do
         end
         -- key = the State.MM2 flag; needsCoins = this toggle can also work from the coin path alone
         function M.setBagAction(key, on, needsCoinsOk)
-            if on and type(Config.MM2.Bag.IsFull) ~= "function" and not (needsCoinsOk and type(Config.MM2.Coins.Match) == "function") then
-                State.MM2[key] = false
-                M.scanForBag()
-                if needsCoinsOk then M.scanForCollectables() end
-                return
-            end
             State.MM2[key] = on
+            if on and type(Config.MM2.Bag.IsFull) ~= "function" then
+                log("Bag actions: Config.MM2.Bag.IsFull is UNSET, using the fallback (a 'a / b' TextLabel whose path has coin, candy or bag). UNVERIFIED in game.")
+                M.scanForBag()
+            end
             if on then startWatcher() end
         end
 
         local coinToken = 0
+        -- Fallback used while Config.MM2.Coins.Match is unset. ASSUMPTION, not captured: a collectable is a visible, small (<= 8 studs) BasePart with "coin" in its name
+        -- that is not part of a player character. (A TouchInterest requirement was dropped in 4.480: the client may not have one.) Set Config.MM2.Coins.Match to override it once a capture gives the real name.
+        local function autoCoinMatch(inst)
+            if not inst:IsA("BasePart") or inst.Transparency >= 1 then return false end
+            if not inst.Name:lower():find("coin", 1, true) then return false end
+            local sz = inst.Size
+            if math.max(sz.X, sz.Y, sz.Z) > 8 then return false end -- a collectable is small; skips coin shops, signs and containers
+            local m = inst:FindFirstAncestorOfClass("Model")
+            if m and Players:GetPlayerFromCharacter(m) then return false end
+            return true
+        end
+        local function coinMatch()
+            if type(Config.MM2.Coins.Match) == "function" then return Config.MM2.Coins.Match end
+            return autoCoinMatch
+        end
+        -- A part only counts as a coin once it has stood still between two scans: the pickup effect that follows a collected coin (probable cause of the farm flying
+        -- upward, not confirmed) moves, so it never qualifies. First sight of a part records its position; the next scan can pick it.
+        local seenAt = setmetatable({}, { __mode = "k" })
+        local coinSkip = setmetatable({}, { __mode = "k" }) -- coin part -> os.clock() until which it is ignored (a coin that stayed after we stood on it)
         local function nearestCoin()
+            local match = coinMatch()
             local best, bestD
             local root = getRoot()
-            for _, inst in ipairs(Workspace:GetDescendants()) do
+            -- Scope (ASSUMPTION from general knowledge of the game, not from your files): a round puts the coins in a container named "CoinContainer". When one exists, only parts
+            -- inside it are candidates, so loose "coin" named parts elsewhere (the cause of being sent into the air) are ignored. With no such container the generic name match is only
+            -- used while you have a round role, never in the lobby.
+            local container = Workspace:FindFirstChild("CoinContainer", true)
+            -- no coins are targeted without a round: either a role is known, or a coin container is on the map (running the script mid-round leaves the role "none yet")
+            if not container and not myRole() then return nil end
+            for _, inst in ipairs(container and container:GetDescendants() or Workspace:GetDescendants()) do
                 if inst:IsA("BasePart") then
-                    local ok, res = pcall(Config.MM2.Coins.Match, inst)
+                    local ok, res = pcall(match, inst)
+                    if ok and res and coinSkip[inst] and coinSkip[inst] > os.clock() then res = false end
+                    if ok and res and not container then
+                        -- loose parts (no container to trust) must also stand still between two scans
+                        local pos = inst.Position
+                        local prev = seenAt[inst]
+                        seenAt[inst] = pos
+                        res = prev ~= nil and (prev - pos).Magnitude < 0.05
+                    end
                     if ok and res then
                         local d = root and (inst.Position - root.Position).Magnitude or 0
                         if not best or d < bestD then best, bestD = inst, d end
@@ -8921,42 +8978,112 @@ do
             end
             return best
         end
+        -- The farm only touches the character while it is engaged (a coin target exists). Engaged = noclip on, PlatformStand on, velocity zeroed, route Depth studs below the coins.
+        -- With no coins the character is left completely alone. After the last coin it holds for EmptySeconds, then returns to where it was when it engaged.
+        function M.coinDisengage(goHome)
+            if M.coinOwnsNoclip then
+                State.Noclip = M.coinNoclipWas == true
+                M.coinOwnsNoclip = false
+            end
+            local root, hum = getRoot()
+            if hum then hum.PlatformStand = false end
+            if goHome and M.coinStartCF and root then
+                root.CFrame = M.coinStartCF
+                root.AssemblyLinearVelocity = Vector3.zero
+            end
+            M.coinStartCF, M.coinLastY, M.coinEngaged, M.coinIdleSince = nil, nil, false, nil
+        end
+        function M.coinEngage(root)
+            if M.coinEngaged then return end
+            M.coinEngaged = true
+            M.coinStartCF = root.CFrame
+            if not M.coinOwnsNoclip then
+                M.coinNoclipWas = State.Noclip
+                M.coinOwnsNoclip = true
+            end
+        end
         function M.setCoinFarm(on)
             coinToken += 1
             local token = coinToken
-            if on and type(Config.MM2.Coins.Match) ~= "function" then
-                State.MM2.CoinFarm = false
-                M.scanForCollectables()
+            State.MM2.CoinFarm = on
+            if not on then
+                M.coinDisengage(true)
                 return
             end
-            State.MM2.CoinFarm = on
-            if not on then return end
+            if type(Config.MM2.Coins.Match) ~= "function" then
+                log("Coin Autofarm: Config.MM2.Coins.Match is UNSET, using the fallback (small, still part with 'coin' in its name). UNVERIFIED in game.")
+                M.scanForCollectables()
+            end
             task.spawn(function()
-                local target, nextScan, emptySince, announced = nil, 0, nil, false
+                local target, nextScan, emptySince, announced, targetSince = nil, 0, nil, false, 0
                 while Alive and token == coinToken do
                     local dt = RunService.Heartbeat:Wait()
-                    local root = getRoot()
-                    if root then
-                        if (not target or not target.Parent) and os.clock() >= nextScan then
+                    local root, hum = getRoot()
+                    if root and (not hum or hum.Health <= 0) then
+                        -- dead: do nothing; drop the old return point (the character is gone anyway)
+                        target = nil
+                        if M.coinEngaged then M.coinDisengage(false) end
+                    elseif root then
+                        if target and (not target.Parent or target.Transparency >= 1) then
+                            target = nil
+                            nextScan = os.clock() + Config.MM2.Coins.Delay -- pause between teleports: rapid back-to-back jumps are what an anti-cheat looks for (cause of the kicks NOT confirmed)
+                        end
+                        if target and os.clock() - targetSince > math.max(0.5, Config.MM2.Coins.Delay) then
+                            -- stood on it long enough and it is still there: move on instead of waiting forever
+                            coinSkip[target] = os.clock() + 4
+                            target = nil
+                            nextScan = os.clock() + Config.MM2.Coins.Delay
+                        end
+                        if not target and os.clock() >= nextScan then
                             target = nearestCoin()
-                            nextScan = os.clock() + 0.4
+                            nextScan = os.clock() + 0.05
                             if target then
+                                targetSince = os.clock()
                                 emptySince, announced = nil, false
+                                if os.clock() - (M.lastCoinLog or 0) > 1 then
+                                    M.lastCoinLog = os.clock()
+                                    log(string.format("Coin Autofarm: target %s (%s) y=%.1f, you y=%.1f", target:GetFullName(), target.ClassName, target.Position.Y, root.Position.Y))
+                                end
                             else
                                 emptySince = emptySince or os.clock()
                                 if not announced and os.clock() - emptySince >= Config.MM2.Coins.EmptySeconds then
                                     announced = true
+                                    log("Coin Autofarm: no collectable found for " .. Config.MM2.Coins.EmptySeconds .. " s (needs a round with coins on the map)")
                                     M.dispatchDone("coins ran out")
                                 end
                             end
                         end
-                        if target and target.Parent and finiteVec(target.Position) then
-                            local to = target.Position - root.Position
-                            local dist = to.Magnitude
-                            if dist > 0.25 then
-                                root.CFrame = root.CFrame + to.Unit * math.min(dist, Config.MM2.Coins.Speed * dt)
-                                root.AssemblyLinearVelocity = Vector3.zero
+                        local hasTarget = target and target.Parent and finiteVec(target.Position)
+                        if hasTarget then
+                            M.coinEngage(root)
+                            M.coinIdleSince = nil
+                        elseif M.coinEngaged then
+                            M.coinIdleSince = M.coinIdleSince or os.clock()
+                            if os.clock() - M.coinIdleSince >= Config.MM2.Coins.EmptySeconds then
+                                M.coinDisengage(true) -- coins are gone: back to where you were, everything restored
                             end
+                        end
+                        if M.coinEngaged then
+                            State.Noclip = true
+                            if hum then hum.PlatformStand = true end
+                            -- an upward jump that the farm did not make is undone before the next move
+                            local y0 = root.Position.Y
+                            if M.coinLastY and y0 > M.coinLastY + 1 then
+                                root.CFrame = root.CFrame - Vector3.new(0, y0 - M.coinLastY, 0)
+                            end
+                            if hasTarget then
+                                -- aim Depth studs BELOW the coin, so the route goes down and under instead of up
+                                -- never more than 1 stud below the coin: the game kicked with "Invalid position" (Error 267) while the farm sat 1 to 3 studs under the floor
+                                local dest = target.Position - Vector3.new(0, math.min(Config.MM2.Coins.Depth, 1), 0)
+                                local to = dest - root.Position
+                                local dist = to.Magnitude
+                                -- speed-limited move, NOT an instant jump: the game kicked with "Invalid position" (Error 267) on instant teleports even at the coin's own height.
+                                -- 25 studs/s is the value from your earlier screenshot (not verified safe); raise Farm Speed until it kicks, then back off.
+                                if dist > 0.25 then root.CFrame = root.CFrame + to.Unit * math.min(dist, Config.MM2.Coins.Speed * dt) end
+                            end
+                            root.AssemblyLinearVelocity = Vector3.zero
+                            root.AssemblyAngularVelocity = Vector3.zero
+                            M.coinLastY = root.Position.Y
                         end
                     end
                 end
@@ -9519,6 +9646,9 @@ local NavIconData = {
     Visuals = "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",
     -- Driving Empire (Tweaks 474): original delivery package pictogram (box with tape and shipping label), drawn to match the set, not traced from any image.
     Orders = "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",
+    -- Tweaks 479: original knife (Combat) and coin with a dollar sign (Farm) pictograms, drawn to match the set.
+    Combat = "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",
+    Farm = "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",
     Rewards = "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",
 }
 
@@ -10057,7 +10187,7 @@ do
     local refresh
     if Config.Game == "shindo" then
         addRow("Auto Quest"); addRow("Scroll Stealer"); addRow("Flight"); addRow("Mentor")
-        addRow("Village"); addRow("Y Pos"); addRow("Mentor Step")
+        addRow("Village"); addRow("Y Pos"); addRow("Coords"); addRow("Mentor Step")
         refresh = function(root)
             local mentorText = MentorInfo.phase
             if MentorInfo.name and State.Mentor then
@@ -10072,11 +10202,12 @@ do
             setRow("Mentor", State.Mentor == true)
             setRow("Village", CurrentVillage)
             setRow("Y Pos", root and string.format("%.0f", root.Position.Y) or "—")
+            setRow("Coords", root and string.format("%.1f, %.1f, %.1f", root.Position.X, root.Position.Y, root.Position.Z) or "—")
             setRow("Mentor Step", State.Mentor and mentorText or "—")
         end
     elseif Config.Game == "mm2" then
         addRow("Your Role"); addRow("Players"); addRow("Alive In Round"); addRow("Murderer"); addRow("Sheriff")
-        addRow("ESP Players"); addRow("Flight"); addRow("Y Pos")
+        addRow("ESP Players"); addRow("Flight"); addRow("Y Pos"); addRow("Coords")
         refresh = function(root)
             local mine = MM2Roles.byName[LocalPlayer.Name]
             local total, alive, murderer, sheriff = 0, 0, nil, nil
@@ -10096,6 +10227,7 @@ do
             setRow("ESP Players", State.ESP.Players == true)
             setRow("Flight", State.Fly)
             setRow("Y Pos", root and string.format("%.0f", root.Position.Y) or "—")
+            setRow("Coords", root and string.format("%.1f, %.1f, %.1f", root.Position.X, root.Position.Y, root.Position.Z) or "—")
         end
     elseif Config.Game == "blade" then
         addRow("Auto Parry"); addRow("Target"); addRow("Ball Speed"); addRow("Time To Impact"); addRow("Parries")
@@ -10523,8 +10655,7 @@ if Config.Game == "mm2" then
 
     do
         local c7, b7 = createCard(farmPage, "Collect", 1)
-        createToggle(b7, "Coin Autofarm", 2, function() return State.MM2.CoinFarm end, function(v) T3.mm2.setCoinFarm(v) end, nil, "Walks you around picking up coins. Needs the coin name.")
-        createValueRow(b7, "Farm Speed (studs/s)", function() return Config.MM2.Coins.Speed end, function(v) Config.MM2.Coins.Speed = v end, 3, 5, 100, 2)
+        createToggle(b7, "Coin Autofarm", 2, function() return State.MM2.CoinFarm end, function(v) T3.mm2.setCoinFarm(v) end, nil, "Walks you around picking up coins. Uses a name-based match (parts with \"coin\" in the name that have a TouchInterest) until a real one is captured.")
     end
 
     do
@@ -39799,11 +39930,11 @@ Config.RellFarm = {
     CoinsPath    = { "Main", "Ryo2", "amt" }, -- under PlayerGui, from the DogeHub V2 script (unverified)
     Poll         = 2,      -- seconds between reads of the amount
     RemoteWait   = 30,     -- seconds to wait for startevent, gamepasses and choosevill to exist after a fresh server loads (uncalibrated)
-    LoadWait     = 4,      -- seconds to wait AFTER the server is ready (character, choosevill remote and Main GUI exist) before the village call (uncalibrated; was a flat 8 s counted from hub load)
+    LoadWait     = 8,      -- seconds to wait AFTER the server is ready (character, choosevill remote and Main GUI exist) before the village call (uncalibrated; 4 was too short on Delta)
     ReadyMax     = 40,     -- seconds to wait for that readiness before sending the village call anyway
-    PreFire      = true,   -- the queued teleport payload sends the village and kage calls itself, in parallel with the hub download and compile (the slow part on Delta). false = old behavior
-    PreFireSettle = 8,     -- seconds after readiness before the payload's village call (uncalibrated; the old flat wait was 8 s)
-    VillageWait  = 3.5,    -- seconds between the village call and the kage call (the capture shows 3.5 s)
+    PreFire      = false,  -- (off: an early call was not accepted on Delta) the queued teleport payload sends the village and kage calls itself, in parallel with the hub download and compile (the slow part on Delta). false = old behavior
+    PreFireSettle = 15,    -- seconds after readiness before the payload's village call, only used when PreFire is true (uncalibrated)
+    VillageWait  = 4,      -- seconds between the village call and the kage call (the capture shows 3.5 s)
     KageWait     = 4,      -- seconds after the kage call before the first amount check (uncalibrated)
     SecondCheckWait = 5,   -- seconds between the first amount check (the label shows 0 right after loading) and the second one, which is the real amount and the baseline (uncalibrated)
     UnreadableMax = 30,    -- seconds the amount may stay unreadable before the farm stops
