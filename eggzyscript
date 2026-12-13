@@ -200,7 +200,7 @@ local Config = {
     BuildNote = "v1.7.350-anticheat-evasion",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 510 },
+    Version = { Tweaks = 512 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -225,7 +225,7 @@ local Config = {
             Errors = "",
             -- Count: one message that is edited every 5 s with how many players are running the script right now.
             -- Empty: the first run creates the message, prints its id and saves it in EggzyHub_countid.txt. Paste that id here before you share the script, or every new user creates a message of their own.
-            CountMessageId = "1581676764516843582", -- the message in the new #current-users channel; every copy of the hub edits this one message
+            CountMessageId = "1581678670555390024", -- the message in the new #current-users channel; every copy of the hub edits this one message
         }, { __index = function(_, key) local t = sealed[key] return t and open(t) or nil end })
     end)(),
     Debug = true,
@@ -41449,6 +41449,7 @@ do
             if id == "" then return end
         end
 
+        warn("[EggzyCount] hub 4." .. tostring(Config.Version and Config.Version.Tweaks or "?") .. ", editing message " .. tostring(id) .. (fromConfig and " (from Config)" or " (saved or new, Config.CountMessageId is empty)"))
         local me, lastNote = tostring(LocalPlayer.UserId), nil
         local function note(text)
             if text ~= lastNote then lastNote = text print("[EggzyCount] " .. text) end
