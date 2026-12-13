@@ -242,7 +242,7 @@ local Config = {
     BuildNote = (__S0[109]),
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 519 },
+    Version = { Tweaks = 520 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -41798,8 +41798,17 @@ do local g = getgenv and getgenv() if g and g.EggzyStopAt == (Config.__S[4362]) 
         local okE, q = pcall(function() return HttpService:UrlEncode(J) end)
         if not okE then return nil, (Config.__S[4309]) end
         local lastWhy = (Config.__S[4435])
-        for _, host in ipairs({ (Config.__S[4311]), (Config.__S[4436]) }) do
-            local text, why, code = httpPost((Config.__S[4313]) .. host .. (Config.__S[4437]), (Config.__S[4438]) .. target .. (Config.__S[4439]) .. q)
+        -- two POST hosts through request(), then a plain GET through game:HttpGet (the same call the loader uses) for executors whose request() cannot reach Google
+        for _, try in ipairs({ { (Config.__S[4311]) }, { (Config.__S[4436]) }, { (Config.__S[4311]), get = true } }) do
+            local host = try[1]
+            local query = (Config.__S[4438]) .. target .. (Config.__S[4439]) .. q
+            local text, why, code
+            if try.get then
+                local okG, body = pcall(function() return game:HttpGet((Config.__S[4313]) .. host .. (Config.__S[4437]) .. "?" .. query) end)
+                if okG and type(body) == "string" and body ~= "" then text = body else why = "HttpGet: " .. tostring(body):sub(1, 80) end
+            else
+                text, why, code = httpPost((Config.__S[4313]) .. host .. (Config.__S[4437]), query)
+            end
             if text then
                 local okD, data = pcall(function() return HttpService:JSONDecode(text) end)
                 if okD and type(data) == (Config.__S[35]) and type(data[1]) == (Config.__S[35]) then
@@ -41845,7 +41854,7 @@ do local g = getgenv and getgenv() if g and g.EggzyStopAt == (Config.__S[4362]) 
     local netFails, warned, inflight, pauseUntil = 0, false, 0, 0
     local function nextBatch()
         local list, chars = {}, 0
-        while chars < 3800 and #list < 80 do
+        while chars < 1200 and #list < 40 do -- kept small so the GET fallback's URL stays short
             local src = #L.hi > 0 and L.hi or L.order
             if #src == 0 then break end
             local m = table.remove(src, 1)
@@ -41867,6 +41876,7 @@ do local g = getgenv and getgenv() if g and g.EggzyStopAt == (Config.__S[4362]) 
             for _, m in ipairs(list) do L.waiters[m] = nil end -- the language changed while waiting: drop this answer
         elseif res then
             netFails = 0
+            if not L.told then L.told = true; note("Translation is working (" .. target .. ").") end
             for i, m in ipairs(list) do
                 local w = L.waiters[m]
                 L.waiters[m] = nil
@@ -41885,6 +41895,7 @@ do local g = getgenv and getgenv() if g and g.EggzyStopAt == (Config.__S[4362]) 
             end
         else
             netFails = netFails + 1
+            if netFails == 1 then note("Translate lookup failed: " .. tostring(why)) end
             for _, m in ipairs(list) do L.order[#L.order + 1] = m end -- try again later
             if code == 429 then pauseUntil = os.clock() + 20 end
             if netFails >= 4 then
@@ -41927,6 +41938,7 @@ do local g = getgenv and getgenv() if g and g.EggzyStopAt == (Config.__S[4362]) 
             end
         end
         L.waiters, L.order, L.hi = {}, {}, {}
+        L.told = false
         L.code, L.disabled, netFails, warned = code, false, 0, false
         writeFile(LANG_FILE, code)
         if code == (Config.__S[4308]) then L.cache = {} return end
@@ -41939,6 +41951,7 @@ do local g = getgenv and getgenv() if g and g.EggzyStopAt == (Config.__S[4362]) 
                 n = n + 1
                 if n % 250 == 0 then task.wait() end
             end
+            note("Language " .. code .. ": " .. n .. " texts found.")
         end)
     end
 
