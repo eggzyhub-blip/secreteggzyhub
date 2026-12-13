@@ -200,7 +200,7 @@ local Config = {
     BuildNote = "v1.7.350-anticheat-evasion",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 499 },
+    Version = { Tweaks = 500 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -9015,7 +9015,7 @@ do
                 M.scanForCollectables()
             end
             task.spawn(function()
-                local target, nextScan, emptySince, announced, targetSince = nil, 0, nil, false, 0
+                local target, nextScan, emptySince, announced, arrivedSince = nil, 0, nil, false, nil
                 while Alive and token == coinToken do
                     local dt = RunService.Heartbeat:Wait()
                     local root, hum = getRoot()
@@ -9028,8 +9028,8 @@ do
                             target = nil
                             nextScan = os.clock() + Config.MM2.Coins.Delay -- pause between teleports: rapid back-to-back jumps are what an anti-cheat looks for (cause of the kicks NOT confirmed)
                         end
-                        if target and os.clock() - targetSince > math.max(0.5, Config.MM2.Coins.Delay) then
-                            -- stood on it long enough and it is still there: move on instead of waiting forever
+                        if target and arrivedSince and os.clock() - arrivedSince > math.max(0.5, Config.MM2.Coins.Delay) then
+                            -- stood ON it (the timer starts on arrival, not on selection, so a long trip is never cut short) and it is still there: move on
                             coinSkip[target] = os.clock() + 4
                             target = nil
                             nextScan = os.clock() + Config.MM2.Coins.Delay
@@ -9037,8 +9037,8 @@ do
                         if not target and os.clock() >= nextScan then
                             target = nearestCoin()
                             nextScan = os.clock() + 0.05
+                            arrivedSince = nil
                             if target then
-                                targetSince = os.clock()
                                 emptySince, announced = nil, false
                                 if os.clock() - (M.lastCoinLog or 0) > 1 then
                                     M.lastCoinLog = os.clock()
@@ -9077,6 +9077,7 @@ do
                                 local dest = target.Position - Vector3.new(0, math.min(Config.MM2.Coins.Depth, 1), 0)
                                 local to = dest - root.Position
                                 local dist = to.Magnitude
+                                if dist <= 3 then arrivedSince = arrivedSince or os.clock() end
                                 -- speed-limited move, NOT an instant jump: the game kicked with "Invalid position" (Error 267) on instant teleports even at the coin's own height.
                                 -- 25 studs/s is the value from your earlier screenshot (not verified safe); raise Farm Speed until it kicks, then back off.
                                 if dist > 0.25 then
