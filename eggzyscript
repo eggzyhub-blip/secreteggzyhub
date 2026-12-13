@@ -200,7 +200,7 @@ local Config = {
     BuildNote = "v1.7.350-anticheat-evasion",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 502 },
+    Version = { Tweaks = 505 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -8850,14 +8850,19 @@ do
             local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
             if pg then
                 for _, inst in ipairs(pg:GetDescendants()) do
-                    if inst:IsA("TextLabel") and inst.Text:match("%d+%s*/%s*%d+") and #found < 15 then
-                        found[#found + 1] = inst:GetFullName() .. ' = "' .. inst.Text .. '"'
+                    if #found >= 30 then break end
+                    local path = inst:GetFullName()
+                    local low = path:lower()
+                    if inst:IsA("TextLabel") and (inst.Text:match("%d+%s*/%s*%d+") or low:find("coin", 1, true) or low:find("candy", 1, true) or low:find("bag", 1, true)) then
+                        found[#found + 1] = path .. ' = "' .. inst.Text .. '" (visible=' .. tostring(inst.Visible) .. ")"
+                    elseif inst:IsA("GuiObject") and inst.Name:lower() == "full" then
+                        found[#found + 1] = path .. " [Full element] (visible=" .. tostring(inst.Visible) .. ")"
                     end
                 end
             end
-            log("Bag actions: Config.MM2.Bag.IsFull is UNSET. TextLabels in your PlayerGui that read like a count (a / b):")
+            log("Bag actions: Config.MM2.Bag.IsFull is UNSET. Bag-looking labels, count labels (a / b) and Full elements in your PlayerGui:")
             for _, line in ipairs(found) do log("  " .. line) end
-            log("Fill your bag, then paste these lines so IsFull can read it.")
+            log("Fill your bag, turn the toggle off and on again, then paste these lines so IsFull can read it.")
         end
 
         function M.dispatchDone(reason)
@@ -8875,7 +8880,7 @@ do
         -- Fallback used while Config.MM2.Bag.IsFull is unset. ASSUMPTION, not captured: the bag count is a visible TextLabel in PlayerGui reading "a / b" whose path contains
         -- coin, candy or bag; the bag is full when a >= b > 0. Set Config.MM2.Bag.IsFull to override once a capture gives the real label.
         local bagLabel
-        local function autoBagFull()
+        local function countFull()
             if bagLabel and not bagLabel:IsDescendantOf(game) then bagLabel = nil end
             if not bagLabel then
                 local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
@@ -8892,6 +8897,41 @@ do
             a, b = tonumber(a), tonumber(b)
             if not (a and b) or b <= 0 then return nil end
             return a >= b
+        end
+        -- Second guess, for a bag display that shows only the count: a GUI element named "Full" whose path contains coin, candy or bag, that is visible (with every parent visible).
+        local fullCands, fullScanAt = {}, 0
+        local function flagFull()
+            if os.clock() - fullScanAt > 5 then
+                fullScanAt = os.clock()
+                fullCands = {}
+                local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+                if pg then
+                    for _, inst in ipairs(pg:GetDescendants()) do
+                        if inst:IsA("GuiObject") and inst.Name:lower() == "full" then
+                            local path = inst:GetFullName():lower()
+                            if path:find("coin", 1, true) or path:find("candy", 1, true) or path:find("bag", 1, true) then fullCands[#fullCands + 1] = inst end
+                        end
+                    end
+                end
+            end
+            if #fullCands == 0 then return nil end
+            for _, inst in ipairs(fullCands) do
+                if inst.Parent then
+                    local vis, cur = true, inst
+                    while cur and cur ~= game do
+                        if cur:IsA("GuiObject") and not cur.Visible then vis = false break end
+                        if cur:IsA("LayerCollector") and not cur.Enabled then vis = false break end
+                        cur = cur.Parent
+                    end
+                    if vis then return true end
+                end
+            end
+            return false
+        end
+        local function autoBagFull()
+            local r = countFull()
+            if r ~= nil then return r end
+            return flagFull()
         end
         local function bagFullFn()
             if type(Config.MM2.Bag.IsFull) == "function" then return Config.MM2.Bag.IsFull end
@@ -13545,6 +13585,21 @@ local chessPage = createPage("Chess")
         if #ucis == 0 then return nil, "no move in the reply", false end
         return ucis, string.format("local Stockfish, depth %s, %s cp", tostring(data.depth or "?"), tostring(data.cp or "?"))
     end
+    -- the bridge is "on" when stockfish_bridge.py answers /ping on this PC. Stockfish and lichess are only used while it is on; without it the built-in engine plays.
+    -- The answer is remembered for a few seconds so every move does not probe again.
+    ON.bridge = { at = -100, up = false }
+    function ON.bridgeUp(force)
+        local b = ON.bridge
+        local age = os.clock() - b.at
+        if not force and age < (b.up and 5 or 3) then return b.up end
+        local cfg = Config.Chess.Online
+        local res = ON.withTimeout(function()
+            return ON.request({ Url = string.format("http://127.0.0.1:%d/ping", cfg.LocalPort or 8765), Method = "GET" })
+        end, 2)
+        b.up = type(res) == "table" and ON.statusOf(res) == 200
+        b.at = os.clock()
+        return b.up
+    end
     -- makes an info row's value wrap onto several lines and grow the row to fit (long texts used to run off the panel)
     function ON.wrapRow(lbl)
         local row = lbl.Parent
@@ -13564,6 +13619,7 @@ local chessPage = createPage("Chess")
     function ON.lineRaw(state)
         local cfg = Config.Chess.Online
         if not cfg.Enabled then return nil, "off" end
+        if not ON.bridgeUp() then return nil, "bridge is off (run stockfish_bridge.py), using the built-in engine" end
         local fen = Chess.ToFEN(state)
         local hit = ON.cache[fen]
         if hit then return hit.pv, hit.src .. ", cached" end
@@ -13807,7 +13863,9 @@ local chessPage = createPage("Chess")
         task.spawn(function()
             local okRun, errRun = pcall(function()
                 local on = Config.Chess.Online
-                if on.Enabled then
+                local bridgeOn = on.Enabled and ON.bridgeUp()
+                if stale() then return end
+                if bridgeOn then
                     -- Stockfish first: no weak quick answer and no book while it is being asked
                     clearHighlights()
                     clearOverlay()
@@ -13855,11 +13913,12 @@ local chessPage = createPage("Chess")
                     end
                     return
                 end
-                -- Online Stockfish switched off: book, then the built-in search
+                -- Online Stockfish switched off, or the bridge is off: book, then the built-in search
                 local pv, fromBook = bestLineFromHere(Config.Chess.ESPQuickTime)
                 if stale() then return end
                 drawPlan(pv, fromBook)
-                setEngine(fromBook and "opening book" or "built-in search")
+                local why = on.Enabled and " (bridge off, Stockfish and lichess not used)" or ""
+                setEngine((fromBook and "opening book" or "built-in search") .. why)
                 if not fromBook and #pv > 0 then
                     local pv2 = bestLineFromHere(Config.Chess.ESPTimeBudget)
                     if stale() then return end
@@ -13905,7 +13964,7 @@ local chessPage = createPage("Chess")
             if Config.Chess.BestPlayESP then updateBestPlayESP() end
         end,
         nil,
-        "Best Play ESP asks Stockfish online first (lichess cloud database, then chessdb.cn, then chess-api.com at depth 18) and uses the opening book or the built-in search only when none answers. While this is on the opening book is not used first, so Stockfish chooses from move 1. The position (FEN) is sent to those services. Off = built-in search only.")
+        "Needs the Stockfish bridge (stockfish_bridge.py) running on this PC: with the bridge on, Best Play ESP asks Stockfish (local, then lichess cloud database, chessdb.cn, chess-api.com) and uses the opening book or the built-in search only when none answers. With the bridge off it plays with the weaker built-in engine and sends nothing online. While this is on the opening book is not used first, so Stockfish chooses from move 1. The position (FEN) is sent to those services. Off = built-in search only.")
     lineRow = createInfoRow(body, "Predicted line", "-", 5)
     engineRow = createInfoRow(body, "Engine", "-", 9)
     ON.wrapRow(engineRow)
@@ -13927,6 +13986,7 @@ local chessPage = createPage("Chess")
                 if engineRow then engineRow.Text = "testing the online sources..." end
                 ON.cache, ON.cacheN = {}, 0
                 for _, st in pairs(ON.state) do st.off, st.fails = 0, 0 end
+                ON.bridge.at = -100
                 local okT, pv, info = pcall(ON.line, Chess.NewGame())
                 if not okT then info = tostring(pv); pv = nil end
                 if engineRow then engineRow.Text = pv and ("TEST OK: " .. tostring(info)) or ("TEST FAILED: " .. tostring(info)) end
