@@ -242,7 +242,7 @@ local Config = {
     BuildNote = (__S0[109]),
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 524 },
+    Version = { Tweaks = 525 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -544,7 +544,7 @@ Config.AntiTamper = {
     IntervalMax = 0.4,
     Message     = (Config.__S[3]),
     DisableOn = {},          -- executors where the whole anti-tamper block is off: no hooks, no scans
-    LightOn = { (Config.__S[4]), "delta" },    -- executors (matched against identifyexecutor(), case-insensitive) that get only the scans: no hooks, no T1 console check, no cursor override
+    LightOn = { (Config.__S[4]), "delta" },    -- executors (matched against identifyexecutor(), case-insensitive) that get only the scans: no hooks, no T1 console check
     SkipT1On = { (Config.__S[4]), "delta" }, -- executor names (case-insensitive, matched against identifyexecutor()) on which the T1 console check is skipped
     ConsoleGrace = 15, -- seconds after load during which new executor MessageOut listeners are still treated as the executor's own console
     IgnoreOwnConsole = true, -- true: MessageOut listeners that exist when the hub loads (the executor's own console) are not flagged as T1; only ones added afterwards are
@@ -621,7 +621,7 @@ do
     local cfg = Config.AntiTamper
     -- getgenv().EggzySafe = true before loading skips the anti-tamper hooks and the cursor override, to bisect an input problem in a game
     -- executors listed in DisableOn get no anti-tamper at all (no hooks, no scans): hookfunction / hookmetamethod on the game's namecall are the usual suspects for executor crashes
-    -- executors listed in LightOn get a light version: the scans (T2, T5) still run, but no hook is installed, and the T1 console check and the cursor override are off
+    -- executors listed in LightOn get a light version: the scans (T2, T5) still run, but no hook is installed, and the T1 console check is off
     local disabledHere, lightHere = false, false
     do
         local okN, exName = pcall(function() return identifyexecutor and identifyexecutor() end)
@@ -640,7 +640,7 @@ do
                 game:GetService((Config.__S[22])):SetCore((Config.__S[23]), { Title = (Config.__S[24]), Text = (Config.__S[25]) .. lname .. (Config.__S[26]) .. mode, Duration = 8 })
             end)
         end)
-        pcall(function() getgenv().EggzyNoCursor = (disabledHere or lightHere) end) -- these executors also skip the cursor override (set on every load, so it never carries over to another executor)
+        pcall(function() getgenv().EggzyNoCursor = disabledHere end) -- only fully-disabled executors skip the cursor code (set on every load, so it never carries over to another executor)
     end
     if cfg.Enabled and not disabledHere and not (getgenv and getgenv().EggzySafe) then
         local LogService = game:GetService((Config.__S[27]))
@@ -39637,6 +39637,9 @@ if Config.Game == (Config.__S[53]) and not (getgenv and (getgenv().EggzySafe or 
             elseif C.ForceArrow then
                 T3.cursorHidden = false
                 UserInputService.MouseIconEnabled = true
+                -- the game can also blank the arrow through the player's mouse icon
+                local playerMouse = LocalPlayer:GetMouse()
+                if #playerMouse.Icon > 0 then playerMouse.Icon = "" end
                 if UserInputService.MouseIcon ~= (Config.__S[16]) then UserInputService.MouseIcon = (Config.__S[16]) end
             elseif T3.cursorHidden then
                 T3.cursorHidden = false
