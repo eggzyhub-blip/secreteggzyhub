@@ -242,7 +242,7 @@ local Config = {
     BuildNote = (__S0[109]),
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 522 },
+    Version = { Tweaks = 523 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -12382,92 +12382,258 @@ do
 end
 
 ;(function()
-    -- Auto Stats: LocalPlayer.startevent:FireServer("addstat", <stat>, 1), captured with WrenchSpy for chakra, ninjutsu, taijutsu, health.
-    -- Pure remote call, never moves the player. Where the unspent point count and the current stat values live is NOT known, so the hub
-    -- cannot read them: each stat has a TARGET of points to send, and the hub counts the points it has SENT (not confirmed by the server).
-    -- Priority is the row order (top first): a stat is filled up to its target before the next one starts. Interval is an ASSUMED pause.
+    -- Auto Stats: you type the value each stat should reach; the hub adds points until the game's own value gets there.
+    -- Remote captured with WrenchSpy: LocalPlayer.startevent:FireServer("addstat", <stat>, 1). Where the stat values are stored was never
+    -- captured, so no path is hardcoded: a stat's value is the number under LocalPlayer.statz, named after the stat, that goes up by 1 on two sends. Priority is the row order (top first).
     Config.Stats = {
-        Order = { (Config.__S[1082]), (Config.__S[1083]), (Config.__S[1084]), (Config.__S[1085]) }, -- top = first priority; reordered by dragging the rows
+        Order = { "chakra", "ninjutsu", "taijutsu", "health" }, -- top = first priority; reordered by dragging the rows
         Amount = 1,
-        Interval = 0.3,
+        Interval = 0.3,      -- uncalibrated pause between points
+        VerifyWait = 1.0,    -- uncalibrated: longest wait for the server to show the new value
+        Retry = 10,          -- uncalibrated: pause for a stat that did not move (no free points, or already capped)
         MaxTarget = 100000,
         RowHeight = 32,
         RowGap = 4,
     }
     State.AutoStats = false
-    local ST = { lastFire = 0, target = {}, sent = {}, labels = {}, done = false }
+    local ST = { target = {}, found = {}, pending = {}, fails = {}, misses = {}, waitUntil = {}, labels = {}, status = nil }
     for _, name in ipairs(Config.Stats.Order) do
         ST.target[name] = 0
-        ST.sent[name] = 0
+        ST.fails[name] = 0
+        ST.waitUntil[name] = 0
     end
 
-    function ST.refresh()
-        for name, label in pairs(ST.labels) do
-            label.Text = string.format((Config.__S[1086]), ST.sent[name])
+    function ST.say(text)
+        if ST.status then ST.status.Text = text end
+    end
+
+    local function number(v)
+        local n = (type(v) == "number" or type(v) == "string") and tonumber(v) or nil
+        if n and n == n and n > -math.huge and n < math.huge then return n end
+        return nil
+    end
+
+    -- current value of a located entry, nil when it is gone or not a number
+    function ST.read(entry)
+        local statz = LocalPlayer:FindFirstChild("statz")
+        if not entry or not statz or not entry.inst:IsDescendantOf(statz) then return nil end
+        if entry.attr then return number(entry.inst:GetAttribute(entry.attr)) end
+        return number(entry.inst.Value)
+    end
+
+    -- every number under statz (values and attributes), leaving out the large unlocked list
+    function ST.scan()
+        local list = {}
+        local statz = LocalPlayer:FindFirstChild("statz")
+        if not statz then return list end
+        local skip = statz:FindFirstChild("unlocked")
+        local all = statz:GetDescendants()
+        table.insert(all, statz)
+        for _, inst in ipairs(all) do
+            if not (skip and (inst == skip or inst:IsDescendantOf(skip))) then
+                if inst:IsA("ValueBase") then
+                    local n = number(inst.Value)
+                    if n then list[#list + 1] = { inst = inst, value = n, name = inst.Name } end
+                end
+                for attr, v in pairs(inst:GetAttributes()) do
+                    local n = number(v)
+                    if n then list[#list + 1] = { inst = inst, attr = attr, value = n, name = attr } end
+                end
+            end
         end
+        return list
     end
 
-    function ST.fire(stat)
-        local remote = LocalPlayer:FindFirstChild((Config.__S[56]))
-        if not remote or not remote:IsA((Config.__S[224])) then
-            print((Config.__S[1087]))
+    function ST.send(stat)
+        local remote = LocalPlayer:FindFirstChild("startevent")
+        if not remote or not remote:IsA("RemoteEvent") then
+            ST.say("LocalPlayer.startevent not found")
             return false
         end
-        local okFire, err = pcall(function() remote:FireServer((Config.__S[1088]), stat, Config.Stats.Amount) end)
+        local okFire, err = pcall(function() remote:FireServer("addstat", stat, Config.Stats.Amount) end)
         if not okFire then
-            print((Config.__S[1089]) .. tostring(err))
+            ST.say("send failed: " .. tostring(err))
             return false
         end
         return true
     end
 
-    -- first stat in priority order whose target is not reached yet, nil when everything is done
-    function ST.nextStat()
-        for _, name in ipairs(Config.Stats.Order) do
-            if ST.sent[name] < ST.target[name] then return name end
+    local function waitFor(check)
+        local t0 = os.clock()
+        repeat
+            task.wait(0.05)
+            if check() then return true end
+        until os.clock() - t0 >= Config.Stats.VerifyWait
+        return false
+    end
+
+    local function backOff(stat, why)
+        ST.waitUntil[stat] = os.clock() + Config.Stats.Retry
+        ST.say(stat .. ": " .. why)
+    end
+
+    -- entries of `list` that are still around and went up by exactly one point
+    local function rose(list)
+        local out = {}
+        for _, e in ipairs(list) do
+            local now = ST.read(e)
+            if now and now - e.value == Config.Stats.Amount then
+                out[#out + 1] = { inst = e.inst, attr = e.attr, name = e.name, value = now }
+            end
         end
-        return nil
+        return out
+    end
+
+    -- finds where this stat is stored by sending a point and watching what moves
+    function ST.locate(stat)
+        local before = ST.pending[stat]
+        if before then
+            for _, e in ipairs(before) do e.value = ST.read(e) or e.value end
+        else
+            before = ST.scan()
+            if #before == 0 then return backOff(stat, "no numbers under statz yet") end
+        end
+        if not ST.send(stat) then return backOff(stat, "could not send") end
+        local moved = {}
+        waitFor(function()
+            moved = rose(before)
+            return #moved > 0
+        end)
+        if #moved == 0 then
+            return backOff(stat, "nothing moved (no free points, at the cap, or stored outside statz)")
+        end
+        -- only a value named after the stat is trusted: exp or free points can tick up by 1 on their own, and a wrong pick overspends
+        local named, exact = {}, {}
+        for _, e in ipairs(moved) do
+            local lower = string.lower(e.name)
+            if string.find(lower, stat, 1, true) then named[#named + 1] = e end
+            if lower == stat then exact[#exact + 1] = e end
+        end
+        if #named == 0 then
+            ST.pending[stat] = nil
+            ST.misses[stat] = (ST.misses[stat] or 0) + 1
+            backOff(stat, "no value with that name moved, press Copy stat info and send it")
+            -- every try spends a point, so stop trying this stat after three until the toggle is switched again
+            if ST.misses[stat] >= 3 then ST.waitUntil[stat] = math.huge end
+            return
+        end
+        if not ST.pending[stat] then
+            ST.pending[stat] = named
+            return
+        end
+        ST.pending[stat] = nil
+        local pick = (#exact == 1 and exact[1]) or (#named == 1 and named[1]) or nil
+        if not pick then return backOff(stat, "several values moved, press Copy stat info and send it") end
+        ST.found[stat] = pick
+        ST.say(stat .. " is " .. pick.inst:GetFullName() .. (pick.attr and (" @" .. pick.attr) or ""))
+    end
+
+    function ST.add(stat)
+        local before = ST.read(ST.found[stat])
+        if not before then ST.found[stat] = nil return end
+        if not ST.send(stat) then return backOff(stat, "could not send") end
+        if waitFor(function() local now = ST.read(ST.found[stat]) return now ~= nil and now > before end) then
+            ST.fails[stat] = 0
+            ST.say("adding " .. stat)
+        else
+            ST.fails[stat] += 1
+            if ST.fails[stat] >= 3 then
+                ST.fails[stat] = 0
+                backOff(stat, "not going up (no free points, or at the cap)")
+            end
+        end
+    end
+
+    function ST.refresh()
+        for name, label in pairs(ST.labels) do
+            local now = ST.read(ST.found[name])
+            label.Text = now and ("now " .. tostring(now)) or "not found"
+        end
+    end
+
+    -- highest-priority stat that is under its target and not backing off; second result: is anything still under target
+    function ST.nextStat()
+        local open = false
+        for _, name in ipairs(Config.Stats.Order) do
+            local now = ST.read(ST.found[name])
+            if ST.target[name] > 0 and (not now or now < ST.target[name]) then
+                open = true
+                if os.clock() >= ST.waitUntil[name] then return name, true end
+            end
+        end
+        return nil, open
     end
 
     task.spawn(function()
         while Alive do
-            if State.AutoStats and os.clock() - ST.lastFire >= Config.Stats.Interval then
-                local stat = ST.nextStat()
+            local pause = 0.25
+            if State.AutoStats then
+                local stat, open = ST.nextStat()
                 if stat then
-                    ST.done = false
-                    if ST.fire(stat) then
-                        ST.sent[stat] += Config.Stats.Amount
-                        ST.refresh()
-                    end
-                    ST.lastFire = os.clock()
-                elseif not ST.done then
-                    ST.done = true
-                    print((Config.__S[1090]))
+                    local ok, err = pcall(ST.found[stat] and ST.add or ST.locate, stat)
+                    if not ok then backOff(stat, "error: " .. tostring(err)) end
+                    pause = Config.Stats.Interval
+                elseif not open then
+                    ST.say("all targets reached")
                 end
             end
-            task.wait(0.1)
+            ST.refresh()
+            task.wait(pause)
         end
     end)
 
-    local card, body = createCard(autoPage, (Config.__S[1091]), 5)
-    createToggle(body, (Config.__S[1091]), 1, function() return State.AutoStats end, function(v)
+    function ST.copyInfo()
+        local lines = { "statz numbers, place " .. tostring(game.PlaceId) }
+        for _, e in ipairs(ST.scan()) do
+            lines[#lines + 1] = e.inst:GetFullName() .. (e.attr and (" @" .. e.attr) or "") .. " = " .. tostring(e.value)
+        end
+        local text = table.concat(lines, "\n")
+        if setclipboard and pcall(setclipboard, text) then
+            ST.say("stat info copied (" .. (#lines - 1) .. " numbers)")
+        elseif writefile and pcall(writefile, "EggzyHub_stats.txt", text) then
+            ST.say("stat info saved to EggzyHub_stats.txt")
+        else
+            ST.say("this executor cannot copy or save")
+        end
+    end
+
+    local card, body = createCard(autoPage, "Auto Stats", 5)
+    createToggle(body, "Auto Stats", 1, function() return State.AutoStats end, function(v)
         State.AutoStats = v
-        ST.done = false
+        for _, name in ipairs(Config.Stats.Order) do
+            ST.waitUntil[name] = 0
+            ST.fails[name] = 0
+            ST.misses[name] = 0
+        end
+        ST.say(v and "starting" or "off")
     end)
 
-    local divider = Instance.new((Config.__S[334]))
-    divider.Name = (Config.__S[1092])
+    local status = Instance.new("TextLabel")
+    status.Size = UDim2.new(1, 0, 0, 0)
+    status.AutomaticSize = Enum.AutomaticSize.Y
+    status.BackgroundTransparency = 1
+    status.Text = "off"
+    status.TextColor3 = Theme.Accent
+    status.Font = Enum.Font.Gotham
+    status.TextSize = 11
+    status.TextWrapped = true
+    status.TextXAlignment = Enum.TextXAlignment.Left
+    status.LayoutOrder = 2
+    status.Parent = body
+    ST.status = status
+
+    local divider = Instance.new("Frame")
+    divider.Name = "Divider"
     divider.Size = UDim2.new(1, 0, 0, 1)
     divider.BackgroundColor3 = Theme.Border
     divider.BackgroundTransparency = 0.3
     divider.BorderSizePixel = 0
-    divider.LayoutOrder = 2
+    divider.LayoutOrder = 3
     divider.Parent = body
 
-    local hint = Instance.new((Config.__S[247]))
-    hint.Size = UDim2.new(1, 0, 0, 22)
+    local hint = Instance.new("TextLabel")
     hint.BackgroundTransparency = 1
-    hint.Text = (Config.__S[1093])
+    hint.Text = "Type the number you want each stat to reach (0 = skip). Drag a row by the grip: top = first priority."
     hint.TextColor3 = Theme.TextDim
     hint.Font = Enum.Font.Gotham
     hint.TextSize = 11
@@ -12475,17 +12641,17 @@ end
     hint.AutomaticSize = Enum.AutomaticSize.Y
     hint.Size = UDim2.new(1, 0, 0, 0)
     hint.TextXAlignment = Enum.TextXAlignment.Left
-    hint.LayoutOrder = 3
+    hint.LayoutOrder = 4
     hint.Parent = body
 
     local rowH, gap = Config.Stats.RowHeight, Config.Stats.RowGap
-    local list = Instance.new((Config.__S[334]))
-    list.Name = (Config.__S[1094])
+    local list = Instance.new("Frame")
+    list.Name = "StatList"
     list.Size = UDim2.new(1, 0, 0, #Config.Stats.Order * (rowH + gap) - gap)
     list.BackgroundTransparency = 1
-    list.LayoutOrder = 4
+    list.LayoutOrder = 5
     list.Parent = body
-    local listLayout = Instance.new((Config.__S[607]), list)
+    local listLayout = Instance.new("UIListLayout", list)
     listLayout.Padding = UDim.new(0, gap)
     listLayout.SortOrder = Enum.SortOrder.LayoutOrder
 
@@ -12498,27 +12664,27 @@ end
     end
 
     local function makeRow(name)
-        local row = Instance.new((Config.__S[334]))
+        local row = Instance.new("Frame")
         row.Name = name
         row.Size = UDim2.new(1, 0, 0, rowH)
         row.BackgroundColor3 = Theme.Surface
         row.BackgroundTransparency = 0.15
         row.BorderSizePixel = 0
         row.Parent = list
-        Instance.new((Config.__S[335]), row).CornerRadius = UDim.new(0, 6)
+        Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6)
 
-        local grip = Instance.new((Config.__S[339]))
-        grip.Name = (Config.__S[1095])
+        local grip = Instance.new("TextButton")
+        grip.Name = "Grip"
         grip.Size = UDim2.fromOffset(26, rowH)
         grip.BackgroundTransparency = 1
-        grip.Text = (Config.__S[1096])
+        grip.Text = "≡"
         grip.TextColor3 = Theme.TextDim
         grip.Font = Enum.Font.GothamBold
         grip.TextSize = 16
         grip.AutoButtonColor = false
         grip.Parent = row
 
-        local nameLabel = Instance.new((Config.__S[247]))
+        local nameLabel = Instance.new("TextLabel")
         nameLabel.Size = UDim2.new(1, -150, 1, 0)
         nameLabel.Position = UDim2.fromOffset(30, 0)
         nameLabel.BackgroundTransparency = 1
@@ -12529,36 +12695,36 @@ end
         nameLabel.TextXAlignment = Enum.TextXAlignment.Left
         nameLabel.Parent = row
 
-        local sentLabel = Instance.new((Config.__S[247]))
-        sentLabel.Size = UDim2.fromOffset(60, rowH)
-        sentLabel.Position = UDim2.new(1, -128, 0, 0)
-        sentLabel.BackgroundTransparency = 1
-        sentLabel.Text = (Config.__S[1097])
-        sentLabel.TextColor3 = Theme.TextDim
-        sentLabel.Font = Enum.Font.Gotham
-        sentLabel.TextSize = 11
-        sentLabel.TextXAlignment = Enum.TextXAlignment.Right
-        sentLabel.Parent = row
-        ST.labels[name] = sentLabel
+        local nowLabel = Instance.new("TextLabel")
+        nowLabel.Size = UDim2.fromOffset(60, rowH)
+        nowLabel.Position = UDim2.new(1, -128, 0, 0)
+        nowLabel.BackgroundTransparency = 1
+        nowLabel.Text = "not found"
+        nowLabel.TextColor3 = Theme.TextDim
+        nowLabel.Font = Enum.Font.Gotham
+        nowLabel.TextSize = 11
+        nowLabel.TextXAlignment = Enum.TextXAlignment.Right
+        nowLabel.Parent = row
+        ST.labels[name] = nowLabel
 
-        local box = Instance.new((Config.__S[338]))
+        local box = Instance.new("TextBox")
         box.Size = UDim2.fromOffset(56, 22)
         box.Position = UDim2.new(1, -62, 0.5, -11)
         box.BackgroundColor3 = Theme.Card
         box.BorderSizePixel = 0
         box.Text = tostring(ST.target[name])
-        box.PlaceholderText = (Config.__S[405])
+        box.PlaceholderText = "0"
         box.TextColor3 = Theme.Accent
         box.Font = Enum.Font.GothamMedium
         box.TextSize = 12
         box.ClearTextOnFocus = false
         box.Parent = row
-        Instance.new((Config.__S[335]), box).CornerRadius = UDim.new(0, 5)
+        Instance.new("UICorner", box).CornerRadius = UDim.new(0, 5)
         box.FocusLost:Connect(function()
             local n = tonumber(box.Text)
             if n and n == n and n >= 0 and n <= Config.Stats.MaxTarget then
                 ST.target[name] = math.floor(n)
-                ST.done = false
+                ST.waitUntil[name] = 0
             end
             box.Text = tostring(ST.target[name])
         end)
@@ -12599,27 +12765,23 @@ end
     for _, name in ipairs(Config.Stats.Order) do makeRow(name) end
     applyOrder()
 
-    createValueRow(body, (Config.__S[1098]), function() return Config.Stats.Interval end, function(v)
+    createValueRow(body, "Seconds between points", function() return Config.Stats.Interval end, function(v)
         Config.Stats.Interval = v
-    end, 0.1, 0.1, 5, 5)
+    end, 0.1, 0.1, 5, 6)
 
-    local resetBtn = Instance.new((Config.__S[339]))
-    resetBtn.Size = UDim2.new(1, 0, 0, 28)
-    resetBtn.BackgroundColor3 = Theme.Off
-    resetBtn.BorderSizePixel = 0
-    resetBtn.Text = (Config.__S[1099])
-    resetBtn.TextColor3 = Theme.Text
-    resetBtn.Font = Enum.Font.GothamMedium
-    resetBtn.TextSize = 12
-    resetBtn.AutoButtonColor = true
-    resetBtn.LayoutOrder = 6
-    resetBtn.Parent = body
-    Instance.new((Config.__S[335]), resetBtn).CornerRadius = UDim.new(0, 7)
-    resetBtn.MouseButton1Click:Connect(function()
-        for name in pairs(ST.sent) do ST.sent[name] = 0 end
-        ST.done = false
-        ST.refresh()
-    end)
+    local infoBtn = Instance.new("TextButton")
+    infoBtn.Size = UDim2.new(1, 0, 0, 28)
+    infoBtn.BackgroundColor3 = Theme.Off
+    infoBtn.BorderSizePixel = 0
+    infoBtn.Text = "Copy stat info"
+    infoBtn.TextColor3 = Theme.Text
+    infoBtn.Font = Enum.Font.GothamMedium
+    infoBtn.TextSize = 12
+    infoBtn.AutoButtonColor = true
+    infoBtn.LayoutOrder = 7
+    infoBtn.Parent = body
+    Instance.new("UICorner", infoBtn).CornerRadius = UDim.new(0, 7)
+    infoBtn.MouseButton1Click:Connect(ST.copyInfo)
 end)()
 
 ;(function()
