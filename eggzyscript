@@ -242,7 +242,7 @@ local Config = {
     BuildNote = (__S0[109]),
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 523 },
+    Version = { Tweaks = 524 },
     -- Owner webhooks. Each channel is its own Discord webhook URL; empty = that channel is off.
     -- Exec: one message every time someone executes the script. Events / Errors: channels reserved for later data, nothing posts to them yet.
     -- Anyone who can read this file can read these URLs, so treat them as public.
@@ -12330,22 +12330,29 @@ do
 end
 
 do
-    -- Rank Up: LocalPlayer.startevent:FireServer("maxlvlpres") (the real rank-up call, captured with WrenchSpy; "rankup" only reset stats). Pure remote call: it never moves the player.
+    -- Rank Up: LocalPlayer.startevent:FireServer("rankup"), captured 2026-12-14 from the game's own button (RankSpy log): prestige.rank F -> D,
+    -- lvl.lvl 1000 -> 1, mastery stats reset. Sent only at level 1000 (statz.lvl.lvl). Pure remote call: it never moves the player.
     -- Interval is an ASSUMED pause between automatic fires; the game's own cooldown is not known.
-    Config.RankUp = { Interval = 5, Arg = (Config.__S[1077]) }
+    Config.RankUp = { Interval = 5, Arg = "rankup", Level = 1000 }
     local RK = { lastFire = 0 }
 
+    -- current level, nil when your data is not loaded
+    function RK.level()
+        local statz = LocalPlayer:FindFirstChild("statz")
+        local folder = statz and statz:FindFirstChild("lvl")
+        local value = folder and folder:FindFirstChild("lvl")
+        return value and tonumber(value.Value) or nil
+    end
+
+    -- true when the call was sent; otherwise false and the reason
     function RK.fire()
-        local remote = LocalPlayer:FindFirstChild((Config.__S[56]))
-        if not remote or not remote:IsA((Config.__S[224])) then
-            print((Config.__S[1078]))
-            return false
-        end
-        local okFire, err = pcall(function() remote:FireServer(Config.RankUp.Arg) end)
-        if not okFire then
-            print((Config.__S[1079]) .. tostring(err))
-            return false
-        end
+        local level = RK.level()
+        if not level then return false, "Level not found" end
+        if level < Config.RankUp.Level then return false, "Need level " .. Config.RankUp.Level .. " (now " .. level .. ")" end
+        local remote = LocalPlayer:FindFirstChild("startevent")
+        if not remote or not remote:IsA("RemoteEvent") then return false, "startevent not found" end
+        local okFire = pcall(function() remote:FireServer(Config.RankUp.Arg) end)
+        if not okFire then return false, "Send failed" end
         RK.lastFire = os.clock()
         return true
     end
@@ -12359,24 +12366,28 @@ do
         end
     end)
 
-    local card, body = createCard(autoPage, (Config.__S[1080]), 6)
+    local card, body = createCard(autoPage, "Rank Up", 6)
 
-    local btn = Instance.new((Config.__S[339]))
-    btn.Name = (Config.__S[1080])
+    local btn = Instance.new("TextButton")
+    btn.Name = "Rank Up"
     btn.Size = UDim2.new(1, 0, 0, 36)
     btn.BackgroundColor3 = Theme.Off
     btn.BorderSizePixel = 0
-    btn.Text = (Config.__S[1080])
+    btn.Text = "Rank Up"
     btn.TextColor3 = Theme.Text
     btn.Font = Enum.Font.GothamMedium
     btn.TextSize = 12
     btn.AutoButtonColor = true
     btn.LayoutOrder = 1
     btn.Parent = body
-    Instance.new((Config.__S[335]), btn).CornerRadius = UDim.new(0, 7)
-    btn.MouseButton1Click:Connect(RK.fire)
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 7)
+    btn.MouseButton1Click:Connect(function()
+        local sent, why = RK.fire()
+        btn.Text = sent and "Rank up sent" or why
+        task.delay(2, function() btn.Text = "Rank Up" end)
+    end)
 
-    createToggle(body, (Config.__S[1081]), 2, function() return State.AutoRank end, function(v)
+    createToggle(body, "Auto Rank Up", 2, function() return State.AutoRank end, function(v)
         State.AutoRank = v
     end)
 end
@@ -12544,6 +12555,19 @@ end
         end
     end
 
+    -- statz.mastery.<stat> (seen in the rank-up log for health; assumed for the others, which fall back to ST.locate)
+    function ST.direct()
+        local statz = LocalPlayer:FindFirstChild("statz")
+        local mastery = statz and statz:FindFirstChild("mastery")
+        if not mastery then return end
+        for _, name in ipairs(Config.Stats.Order) do
+            local value = mastery:FindFirstChild(name)
+            if value and value:IsA("ValueBase") and not ST.read(ST.found[name]) then
+                ST.found[name] = { inst = value, name = name }
+            end
+        end
+    end
+
     function ST.refresh()
         for name, label in pairs(ST.labels) do
             local now = ST.read(ST.found[name])
@@ -12567,6 +12591,7 @@ end
     task.spawn(function()
         while Alive do
             local pause = 0.25
+            ST.direct()
             if State.AutoStats then
                 local stat, open = ST.nextStat()
                 if stat then
